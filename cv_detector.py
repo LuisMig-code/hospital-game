@@ -1,11 +1,13 @@
-"""Visão computacional: acha zumbis olhando só os pixels do quadro desenhado.
+"""Visão computacional: acha zumbis, portas, elevadores e kits médicos
+olhando só os pixels do quadro desenhado.
 
 Cada tile visível vira uma "janela" da imagem (o tile dos pés e o que está
 acima dele, onde fica o corpo do zumbi). Da janela saem atributos HOG
 (histogramas da direção das bordas) e de cor, e um classificador linear
-treinado diz se ali há um zumbi. O treino (tools/cv_dataset.py e
+por classe (CLASSES) diz se ali há um zumbi, uma porta, um elevador ou um
+kit médico. O treino (tools/cv_dataset.py e
 tools/cv_train.py) usa quadros gerados pelo próprio jogo, rotulados pelas
-posições dos zumbis; aqui, na detecção, só a imagem entra — nada do estado
+posições dos objetos; aqui, na detecção, só a imagem entra — nada do estado
 do jogo.
 
 O OpenCV faz as operações por pixel (gradientes, cinza, HSV); o HOG e o
@@ -52,6 +54,7 @@ COLOR_SPLIT = 5              # células de cima (cabeça/tronco) x de baixo (per
 N_HOG = (WIN_CY - 1) * (WIN_CX - 1) * 4 * BINS     # 1620
 N_COLOR = 2 * (HUE_BINS + 1)                       # 18
 N_FEATURES = N_HOG + N_COLOR
+CLASSES = ("zumbi", "porta", "elevador", "kit")    # o que o detector procura (uma nota por classe)
 
 
 # ------------------------------------------------------------------ geometria
@@ -166,40 +169,46 @@ def surface_rgb(surface):
 
 # ------------------------------------------------------------------ detector
 class TileDetector:
-    """Classificador linear sobre os atributos de cada tile.
+    """Um classificador linear por classe (CLASSES) sobre os atributos de
+    cada tile.
 
-    O modelo (.npz) guarda os pesos já com a padronização dos atributos
-    embutida, o limiar escolhido no treino e N_FEATURES (para recusar um
-    modelo de outra versão dos atributos)."""
+    O modelo (.npz) guarda os pesos (classes x N_FEATURES) já com a
+    padronização dos atributos embutida, o viés e o limiar de cada classe
+    (escolhidos no treino) e os nomes das classes. Modelo de outra versão
+    dos atributos ou das classes é recusado."""
 
     def __init__(self, path=S.CV_MODEL):
         self.path = Path(path)
         self.ready = False
-        self.threshold = 0.0
         self.info = {}
         if cv2 is None:
             return
         try:
             data = np.load(self.path)
-        except (OSError, ValueError):
+            w = data["weights"].astype(np.float32)
+            classes = tuple(str(c) for c in data["classes"])
+        except (OSError, ValueError, KeyError):
+            print(f"Modelo de visão em {self.path} ausente ou antigo; rode tools/cv_train.py.")
             return
-        w = data["weights"].astype(np.float32)
-        if w.shape != (N_FEATURES,):
+        if w.shape != (len(CLASSES), N_FEATURES) or classes != CLASSES:
             print(f"Modelo de visão em {self.path} é de outra versão dos atributos; treine de novo.")
             return
-        self.w, self.b = w, float(data["bias"])
-        self.threshold = float(data["threshold"])
+        self.w = w.T.copy()                                      # (N_FEATURES, classes)
+        self.b = data["bias"].astype(np.float32)
+        self.thresholds = data["thresholds"].astype(np.float32)
         self.info = json.loads(str(data["info"])) if "info" in data else {}
         self.ready = True
 
     def scores(self, rgb, cam):
-        """Nota de cada tile visível: (tiles, notas). Maior = mais "zumbi"."""
+        """Notas de cada tile visível: (tiles, matriz tiles x classes).
+        Maior = mais parecido com a classe."""
         tiles, X = features(rgb, cam)
         return tiles, X @ self.w + self.b
 
     def detect(self, rgb, cam):
-        """Tiles (tx, ty) onde a imagem mostra um zumbi."""
+        """{classe: tiles (tx, ty) onde a imagem mostra aquela classe}."""
         if not self.ready:
-            return set()
+            return {c: set() for c in CLASSES}
         tiles, s = self.scores(rgb, cam)
-        return {t for t, v in zip(tiles, s) if v > self.threshold}
+        hit = s > self.thresholds
+        return {c: {tiles[i] for i in np.flatnonzero(hit[:, k])} for k, c in enumerate(CLASSES)}

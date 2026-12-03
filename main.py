@@ -7,7 +7,7 @@ Uso:
 Controles: WASD/setas movem, Shift corre, Espaço ataca (zumbi colado) / pega o kit embaixo ou do lado /
 abre/fecha a porta à frente / ataca, H usa o kit médico, roda do mouse dá zoom, R gera nova dungeon,
 G liga/desliga o grid, V liga/desliga a névoa, C liga/desliga a visão computacional
-(marca os tiles com zumbi), ESC sai.
+(marca os tiles com zumbi, porta, elevador e kit), ESC sai.
 """
 import math
 import random
@@ -22,7 +22,7 @@ from dungeon import FLOOR, generate
 from fov import Vision
 from lighting import FogLayer, Light
 from player import DIRS, Player, _facing_for
-from cv_detector import TileDetector, surface_rgb
+from cv_detector import CLASSES as CV_CLASSES, TileDetector, surface_rgb
 from combat import FloatingText, apply_attack, texts_for
 from elevators import ElevatorActor
 from video import FloorVideo
@@ -103,8 +103,8 @@ class Game:
         self.show_fog = True
         self.show_cv = False               # visão computacional (C)
         self.cv = TileDetector()           # classificador de tiles (models/); sem ele, C só avisa
-        self.cv_found = set()              # tiles da última análise
-        self.cv_marks = {}                 # tile -> intensidade da marcação (0..1)
+        self.cv_found = self._cv_empty()   # classe -> tiles da última análise
+        self.cv_marks = {}                 # (classe, tile) -> intensidade da marcação (0..1)
         self.cv_timer, self.cv_ms = 0.0, 0.0
         self.cv_pool = ThreadPoolExecutor(max_workers=1)   # análise fora do quadro (numpy/OpenCV soltam o GIL)
         self.cv_job = None
@@ -135,7 +135,7 @@ class Game:
         if getattr(self, "video", None) is not None:      # R no meio do vídeo: para o som
             self.video.close()
         self.map_open = False
-        self.cv_found, self.cv_marks, self.cv_job = set(), {}, None   # marcas do andar anterior
+        self.cv_found, self.cv_marks, self.cv_job = self._cv_empty(), {}, None   # marcas do andar anterior
         self.dungeon = generate(seed, S.MAP_W, S.MAP_H)
         self.map_surf = build_map_surface(self.dungeon, self.tiles, self.props)
         self.current_room = None           # sala onde o personagem está (mostra o nome ao entrar)
@@ -402,13 +402,18 @@ class Game:
             self.cv_timer = S.CV_INTERVAL
             self.cv_job = self.cv_pool.submit(self._detect, surface_rgb(view), cam)
         step = dt / S.CV_FADE
-        for tile in self.cv_found:
-            self.cv_marks[tile] = min(1.0, self.cv_marks.get(tile, 0.0) + step)
-        for tile in list(self.cv_marks):
-            if tile not in self.cv_found:
-                self.cv_marks[tile] -= step
-                if self.cv_marks[tile] <= 0:
-                    del self.cv_marks[tile]
+        found = {(c, tile) for c, tiles in self.cv_found.items() for tile in tiles}
+        for key in found:
+            self.cv_marks[key] = min(1.0, self.cv_marks.get(key, 0.0) + step)
+        for key in list(self.cv_marks):
+            if key not in found:
+                self.cv_marks[key] -= step
+                if self.cv_marks[key] <= 0:
+                    del self.cv_marks[key]
+
+    @staticmethod
+    def _cv_empty():
+        return {c: set() for c in CV_CLASSES}
 
     def _detect(self, rgb, cam):
         t0 = time.perf_counter()
@@ -416,17 +421,22 @@ class Game:
         return found, (time.perf_counter() - t0) * 1000
 
     def draw_cv(self, view, cam):
-        """Vermelho suave (com borda fina) nos tiles marcados."""
+        """Cor suave (com borda fina) da classe em cada tile marcado:
+        zumbi vermelho, porta azul, elevador laranja, kit verde."""
         if not self.cv_marks:
             return
         t = S.TILE
-        if getattr(self, "_cv_tile", None) is None:
-            self._cv_tile = pygame.Surface((t, t), pygame.SRCALPHA)
-            self._cv_tile.fill((*S.CV_COLOR, S.CV_ALPHA))
-            pygame.draw.rect(self._cv_tile, (*S.CV_COLOR, min(255, S.CV_ALPHA * 2)), (0, 0, t, t), 1)
-        for (tx, ty), k in self.cv_marks.items():
-            self._cv_tile.set_alpha(round(255 * k))
-            view.blit(self._cv_tile, (tx * t - cam[0], ty * t - cam[1]))
+        if getattr(self, "_cv_tiles", None) is None:      # um tile pintado por classe (cor de CV_COLORS)
+            self._cv_tiles = {}
+            for c, color in S.CV_COLORS.items():
+                img = pygame.Surface((t, t), pygame.SRCALPHA)
+                img.fill((*color, S.CV_ALPHA))
+                pygame.draw.rect(img, (*color, min(255, S.CV_ALPHA * 2)), (0, 0, t, t), 1)
+                self._cv_tiles[c] = img
+        for (c, (tx, ty)), k in self.cv_marks.items():
+            img = self._cv_tiles[c]
+            img.set_alpha(round(255 * k))
+            view.blit(img, (tx * t - cam[0], ty * t - cam[1]))
 
     def draw_world(self, dt=0.0):
         """Desenha o mundo numa superfície do tamanho da área visível e
@@ -604,7 +614,11 @@ class Game:
         tx, ty = p.tile
         right = S.SCREEN_W - 12
         top = self._text(f"Andar {self.floor}   Abatidos: {self.horde.killed}", (right, mid - 1), anchor="bottomright")
-        cv = f"   CV: {len(self.cv_found)} tiles · {self.cv_ms:.0f} ms" if self.show_cv else ""
+        cv = ""
+        if self.show_cv:   # zumbis, portas, elevadores, kits
+            n = self.cv_found
+            cv = (f"   CV: Z {len(n['zumbi'])} · P {len(n['porta'])} · E {len(n['elevador'])} · "
+                  f"K {len(n['kit'])} · {self.cv_ms:.0f} ms")
         info = self._text(f"Seed: {self.run_seed}   Tile: ({tx}, {ty})   Zoom: {self.zoom:.1f}x{cv}",
                           (right, mid + 2), (170, 170, 170), font=small, anchor="topright")
 

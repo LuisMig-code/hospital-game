@@ -182,9 +182,14 @@ FLOOR_FADE_TIME = 1.2           # segundos da tela escura com "Andar N" entre an
 FLOOR_VIDEO_TEXT_TIME = 2.0     # últimos segundos do vídeo com "Andar N" aparecendo por cima
 FLOOR_VIDEO_VOLUME = 0.8        # volume do som do vídeo (0 a 1)
 
-# Visão computacional (tecla C): marca de vermelho os tiles onde a imagem mostra um zumbi
+# Visão computacional (tecla C): marca os tiles onde a imagem mostra zumbi, porta, elevador ou kit
 CV_MODEL = ROOT / "models" / "zumbi_tiles.npz"   # classificador treinado (tools/cv_train.py)
 CV_INTERVAL = 0.1               # segundos entre duas análises do quadro
 CV_FADE = 0.25                  # segundos para a marcação aparecer/sumir (sem piscar)
-CV_COLOR = (255, 70, 70)        # vermelho suave da marcação
+CV_COLORS = {                   # cor suave da marcação de cada classe (cv_detector.CLASSES)
+    "zumbi": (255, 70, 70),         # vermelho
+    "porta": (70, 140, 255),        # azul
+    "elevador": (255, 150, 40),     # laranja
+    "kit": (80, 220, 110),          # verde
+}
 CV_ALPHA = 80                   # opacidade máxima do preenchimento (0-255)

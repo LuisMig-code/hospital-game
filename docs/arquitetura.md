@@ -21,7 +21,7 @@
 | `map_view.py` | Mapa do andar (M): situação das salas, desenho do descoberto sobre o quadro, legenda e resumo | `MapBoard`, `room_status`, `discovered_rooms` |
 | `items.py` | Kit médico no chão: spawn por sala (40%), flutuar e desenho | `MedKit`, `spawn_medkits` |
 | `sprites.py` | Recorta os sprite sheets do personagem (andando, atacando, levando dano, pegando e usando o kit), do kit médico e do zumbi | `load_animations`, `load_attack_animations`, `load_damage_animations`, `load_kit_animations`, `load_medkit_item`, `load_zombie_animations`, `load_zombie_kind_animations` |
-| `cv_detector.py` | Visão computacional (C): atributos HOG + cor de cada tile do quadro desenhado e classificador linear que diz onde há zumbi (só pixels, nada do estado do jogo) | `TileDetector`, `features`, `tiles_in_view`, `window_rect`, `surface_rgb` |
+| `cv_detector.py` | Visão computacional (C): atributos HOG + cor de cada tile do quadro desenhado e um classificador linear por classe (zumbi, porta, elevador, kit) que diz onde está cada uma (só pixels, nada do estado do jogo) | `TileDetector`, `features`, `tiles_in_view`, `window_rect`, `surface_rgb` |
 | `tileset.py` | Piso, paredes e portas novos (recorte) e montagem do mapa por tema | `Tileset`, `render_map`, `theme_at`, `load_floor_blocks`, `load_wall_pieces`, `load_door_pieces` |
 
 Dependências entre módulos (setas = "usa"):

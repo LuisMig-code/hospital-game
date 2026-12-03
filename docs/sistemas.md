@@ -323,32 +323,44 @@ O golpe é centrado no impacto, pela distância de Chebyshev (contando diagonais
 
 ## Visão computacional — tecla C (`cv_detector.py`, `main.py`)
 
-**C** liga/desliga um detector de zumbis que olha **só a imagem** do jogo: os tiles onde ele vê um zumbi ganham um **vermelho suave** com borda fina. Sem o modelo treinado (`models/zumbi_tiles.npz`) ou sem OpenCV, C só mostra um aviso.
+**C** liga/desliga um detector que olha **só a imagem** do jogo e marca, com uma cor suave e borda fina, os tiles onde vê cada tipo de objeto. Sem o modelo treinado (`models/zumbi_tiles.npz`) ou sem OpenCV, C só mostra um aviso.
 
-- **Só pixels.** O detector recebe a imagem do quadro e a câmera, e nada mais. A posição dos zumbis no código (`Horde`) só é usada no treino, para rotular os quadros, e para medir o acerto.
-- **Qual imagem.** `render_view()` monta o mundo como aparece na tela, em pixels do mundo (zoom 1x), com névoa, luz e números de dano. A cópia vai para a análise **antes** de as marcas serem pintadas, então o vermelho nunca volta como entrada.
-- **Janela de cada tile.** São 48×80 px: o tile dos pés, 8 px de cada lado e 48 px acima, onde ficam o tronco e a cabeça (o zumbi tem ~54 px de altura). As janelas ficam presas à grade do mundo em células de 8 px, então uma passada na imagem inteira dá os atributos de todos os tiles (~840 em 1x).
-- **Atributos (1638 por tile).** Primeiro, um HOG: o gradiente em cinza é calculado pelo OpenCV (Sobel), com 9 direções de 0 a 180° por célula de 8×8, blocos de 2×2 células com normalização L2-Hys, e 5×9 blocos por janela (1620 números). Depois, a cor: a fração de pixels em cada uma de 8 matizes, mais uma caixa de cinza/escuro, separada entre a metade de cima e a de baixo da janela (18 números).
-- **Classificador.** É um SVM linear (pesos × atributos + viés). Marca o tile se a nota passa do limiar escolhido no treino. O HOG e o SVM são feitos em numpy, porque o OpenCV 5 tirou o `HOGDescriptor` e o `cv2.ml` do pacote principal.
-- **No jogo.** A análise roda a cada `CV_INTERVAL` (0,1 s) numa thread separada (~35 ms em 1x, ~12 ms em 2x), sem travar o quadro. A marca de um tile detectado aparece em `CV_FADE` (0,25 s) e some no mesmo tempo depois que ele deixa de ser detectado, o que evita piscar. Com o mapa aberto (jogo pausado), não há nova análise. Num andar novo, as marcas são zeradas. O HUD mostra `CV: N tiles · X ms`.
+| Classe | Tiles marcados | Cor (`CV_COLORS`) |
+|---|---|---|
+| zumbi | o tile onde o zumbi está desenhado | vermelho |
+| porta | os 2 tiles da porta, aberta ou fechada, em qualquer parede | azul |
+| elevador | os 2 tiles de parede do elevador, de chegada e de saída, em qualquer animação | laranja |
+| kit médico | o tile do kit no chão | verde |
+
+- **Só pixels.** O detector recebe a imagem do quadro e a câmera, e nada mais. O estado do jogo (`Horde`, portas, elevadores, kits) só é usado no treino, para rotular os quadros, e para medir o acerto.
+- **Qual imagem.** `render_view()` monta o mundo como aparece na tela, em pixels do mundo (zoom 1x), com névoa, luz e números de dano. A cópia vai para a análise **antes** de as marcas serem pintadas, então as cores nunca voltam como entrada.
+- **Janela de cada tile.** São 48×80 px: o tile, 8 px de cada lado e 48 px acima. Isso cobre o tronco e a cabeça do zumbi (~54 px), a metade de cima das portas da parede de cima e o alto do elevador. As janelas ficam presas à grade do mundo em células de 8 px, então uma passada na imagem inteira dá os atributos de todos os tiles (~840 em 1x).
+- **Atributos (1638 por tile, os mesmos para as 4 classes).** Primeiro, um HOG: o gradiente em cinza é calculado pelo OpenCV (Sobel), com 9 direções de 0 a 180° por célula de 8×8, blocos de 2×2 células com normalização L2-Hys, e 5×9 blocos por janela (1620 números). Depois, a cor: a fração de pixels em cada uma de 8 matizes, mais uma caixa de cinza/escuro, separada entre a metade de cima e a de baixo da janela (18 números).
+- **Classificadores.** Há um SVM linear por classe (`CLASSES`), com pesos × atributos + viés. A classe marca o tile se a nota passa do limiar dela, escolhido no treino. As classes são independentes: um zumbi parado numa porta deixa o tile com as duas cores. O HOG e o SVM são feitos em numpy, porque o OpenCV 5 tirou o `HOGDescriptor` e o `cv2.ml` do pacote principal.
+- **Névoa.** Portas, elevadores e kits ficam no mapa e aparecem escurecidos nos tiles já descobertos fora da visão. Por isso também são marcados ali. Em tile nunca descoberto (preto), não.
+- **No jogo.** A análise roda a cada `CV_INTERVAL` (0,1 s) numa thread separada (~30 ms em 1x, ~12 ms em 2x), sem travar o quadro. A marca de um tile detectado aparece em `CV_FADE` (0,25 s) e some no mesmo tempo depois que ele deixa de ser detectado, o que evita piscar. Com o mapa aberto (jogo pausado), não há nova análise. Num andar novo, as marcas são zeradas. O HUD mostra `CV: Z n · P n · E n · K n · X ms` (zumbis, portas, elevadores e kits).
 - **Limitações conhecidas.**
-  - Às vezes marca também um tile vizinho: o de cima, quando a cabeça está nele, ou o do lado da cadeira de rodas.
+  - Às vezes marca também um tile vizinho de um zumbi: o de cima, quando a cabeça está nele, ou o do lado da cadeira de rodas.
   - Zumbi no meio de um passo pode aparecer em 2 tiles.
   - Zumbi bem na borda escura da luz, ou de costas atrás de móveis, às vezes escapa.
+  - **Kit médico escurecido pela névoa** é o ponto mais fraco: só ~2/3 deles são achados. À vista, ~9 em cada 10.
 
 ### Treino (`tools/cv_dataset.py`, `tools/cv_train.py`)
 
-1. `cv_dataset.py` roda o jogo sem janela em 80 andares (seeds 0..79). Em cada andar, põe o personagem em 12 salas, deixa os zumbis surgirem, andarem e perseguirem, ataca de vez em quando e captura 3 quadros por sala. Sorteia névoa, grid e zoom. Os rótulos de cada tile são:
-   - **zumbi**: zumbi vivo fora do chão e desenhado;
-   - **ignorado**: zumbi surgindo ou afundando (só o buraco), morrendo, e vizinho de um zumbi que está no meio de um passo;
-   - **sem zumbi**: o resto.
-   Os positivos entram todos; dos negativos, uma amostra dos difíceis (perto de zumbis e do personagem) e uma do resto. O resultado vai para `dataset/cv_tiles.npz` (fora do git; ~109 mil tiles, ~8,5 mil com zumbi, ~2 min).
+1. `cv_dataset.py` roda o jogo sem janela em 100 andares (seeds 0..99). Em cada andar, põe o personagem em 12 salas, de propósito nas salas com elevador (25%) e com kit (30%), porque essas classes são raras. Abre e fecha portas sorteadas, sorteia a animação dos elevadores, deixa os zumbis surgirem, andarem e perseguirem, ataca de vez em quando e captura 3 quadros por sala. Sorteia névoa, grid e zoom. Os rótulos de cada tile, por classe, são 1 (tem), 0 (não tem) ou −1 (ignorado, só no zumbi: zumbi surgindo ou afundando, morrendo, ou vizinho de um zumbi no meio de um passo). Os tiles positivos em alguma classe entram todos; dos outros, uma amostra dos difíceis (perto de um objeto ou do personagem) e uma do resto. O resultado vai para `dataset/cv_tiles.npz` (fora do git; ~171 mil tiles, ~2,5 min).
 2. `cv_train.py` faz o seguinte:
-   - treina o SVM (hinge ao quadrado + L2, Adam);
-   - faz uma rodada de **hard negatives**: roda o modelo em quadros inteiros de 30 andares novos e junta ao treino o que ele errou;
+   - treina os 4 SVMs juntos (hinge ao quadrado + L2, Adam). Os positivos pesam 3× (o kit, 6×);
+   - faz uma rodada de **hard negatives**: roda os modelos em quadros inteiros de 30 andares novos e junta ao treino o que errou ou quase errou;
    - treina de novo;
-   - escolhe o limiar pelo F1 em 12 andares de validação;
-   - mede em 20 andares **nunca vistos**.
-   Seeds de treino, mineração, validação e teste não se repetem. O resultado é gravado em `models/zumbi_tiles.npz` (9 KB, versionado), com as métricas dentro.
+   - escolhe o limiar de cada classe pelo F1 em 12 andares de validação;
+   - mede em 20 andares **nunca vistos**, separando à vista e escurecido nas classes do mapa.
+   Seeds de treino, mineração, validação e teste não se repetem. O resultado é gravado em `models/zumbi_tiles.npz` (~37 KB, versionado), com as métricas dentro.
 
-Resultado atual, em quadros inteiros de seeds nunca vistas e por tile: **precisão 0,95**, **revocação 0,93**, F1 0,94.
+Resultado atual, em quadros inteiros de seeds nunca vistas, por tile:
+
+| Classe | Precisão | Revocação | F1 | Observação |
+|---|---|---|---|---|
+| zumbi | 0,94 | 0,93 | 0,94 | |
+| porta | 0,98 | 0,95 | 0,96 | escurecida: revocação 0,87 |
+| elevador | 0,97 | 0,98 | 0,97 | |
+| kit | 0,98 | 0,88 | 0,93 | à vista 0,92; escurecido 0,67 |

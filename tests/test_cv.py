@@ -1,5 +1,5 @@
 """Testes da visão computacional: geometria das janelas, atributos, o
-detector com o modelo treinado e a tecla C."""
+detector (zumbi, porta, elevador, kit) com o modelo treinado e a tecla C."""
 import os
 import sys
 import unittest
@@ -59,13 +59,14 @@ class FeatureTests(unittest.TestCase):
     def test_missing_model_disables_detector(self):
         d = cv.TileDetector(Path(__file__).parent / "nao_existe.npz")
         self.assertFalse(d.ready)
-        self.assertEqual(d.detect(np.zeros((64, 64, 3), np.uint8), (0, 0)), set())
+        found = d.detect(np.zeros((64, 64, 3), np.uint8), (0, 0))
+        self.assertEqual(found, {c: set() for c in cv.CLASSES})
 
 
 @unittest.skipUnless(HAS_MODEL, "modelo não treinado (tools/cv_train.py)")
 class DetectorTests(unittest.TestCase):
     """Com o modelo do repositório, em quadros de seeds que não foram usadas
-    no treino: acha os zumbis e marca pouca coisa errada."""
+    no treino: acha zumbis, portas, elevadores e kits e marca pouca coisa errada."""
 
     @classmethod
     def setUpClass(cls):
@@ -73,21 +74,33 @@ class DetectorTests(unittest.TestCase):
         cls.det = cv.TileDetector()
         cls.frames = list(data.scenes(range(5000, 5004)))
 
-    def test_finds_zombies(self):
-        tp = fn = fp = 0
-        for _, rgb, cam, pos, ignore in self.frames:
-            tiles, _ = cv.features(rgb, cam)
-            pos = pos & set(tiles)                            # sem névoa há zumbis fora da tela
-            found = self.det.detect(rgb, cam) - ignore
-            tp += len(found & pos)
-            fn += len(pos - found)
-            fp += len(found - pos)
-        self.assertGreater(tp + fn, 10)                       # os quadros têm zumbis
-        self.assertGreaterEqual(tp / (tp + fn), 0.8)          # revocação
-        self.assertGreaterEqual(tp / max(tp + fp, 1), 0.8)    # precisão
+    def test_model_has_all_classes(self):
+        self.assertTrue(self.det.ready)
+        self.assertEqual(self.det.w.shape, (cv.N_FEATURES, len(cv.CLASSES)))
+        self.assertEqual(len(self.det.thresholds), len(cv.CLASSES))
+        self.assertEqual(set(S.CV_COLORS), set(cv.CLASSES))
 
-    def test_empty_floor_has_no_marks(self):
-        """Quadro sem nenhum zumbi (só mapa, personagem e névoa): nada marcado."""
+    def test_finds_each_class(self):
+        counts = {c: [0, 0, 0] for c in cv.CLASSES}          # acertos, perdidos, falsos
+        for _, rgb, cam, lab, _ in self.frames:
+            tiles, _ = cv.features(rgb, cam)
+            in_view = set(tiles)                             # sem névoa há objetos fora da tela
+            found = self.det.detect(rgb, cam)
+            for c in cv.CLASSES:
+                pos, ignore = lab[c]
+                pos = pos & in_view
+                f = found[c] - ignore
+                counts[c][0] += len(f & pos)
+                counts[c][1] += len(pos - f)
+                counts[c][2] += len(f - pos)
+        for c, (tp, fn, fp) in counts.items():
+            with self.subTest(classe=c):
+                self.assertGreater(tp + fn, 8)                       # os quadros têm a classe
+                self.assertGreaterEqual(tp / (tp + fn), 0.8)         # revocação
+                self.assertGreaterEqual(tp / max(tp + fp, 1), 0.8)   # precisão
+
+    def test_floor_without_zombies(self):
+        """Andar sem zumbis (com e sem névoa): nenhum vermelho, e as portas à vista são achadas."""
         import main
         g = main.Game(5100)
         g.horde.zombies = []
@@ -97,7 +110,11 @@ class DetectorTests(unittest.TestCase):
             g.show_fog = fog
             view, cam = g.render_view()
             found = self.det.detect(cv.surface_rgb(view), cam)
-            self.assertLessEqual(len(found), 1, (fog, found))
+            self.assertLessEqual(len(found["zumbi"]), 1, (fog, found["zumbi"]))
+            tiles, _ = cv.features(cv.surface_rgb(view), cam)
+            doors = {t for d in g.dungeon.doors for t in d.tiles if t in g.vision.visible} & set(tiles)
+            if doors:
+                self.assertGreaterEqual(len(found["porta"] & doors) / len(doors), 0.5, fog)
 
 
 class GameKeyTests(unittest.TestCase):
@@ -110,13 +127,18 @@ class GameKeyTests(unittest.TestCase):
             self.assertIn("não treinado", g.message)
             return
         self.assertTrue(g.show_cv)
-        g.cv_found = {g.player.tile}
+        tile = g.player.tile
+        g.cv_found = {c: {tile} for c in cv.CLASSES}     # as 4 cores no mesmo tile
         g.cv_timer = 1.0                                  # sem nova análise neste quadro
-        g.frame(S.CV_FADE, main._NO_KEYS)                 # marca chega ao máximo
-        self.assertAlmostEqual(g.cv_marks[g.player.tile], 1.0)
-        g.cv_found = set()
+        g.frame(S.CV_FADE, main._NO_KEYS)                 # marcas chegam ao máximo
+        for c in cv.CLASSES:
+            self.assertAlmostEqual(g.cv_marks[(c, tile)], 1.0)
+        g.cv_found = {c: set() for c in cv.CLASSES}
+        g.cv_found["porta"] = {tile}                      # só a porta continua
         g.frame(S.CV_FADE / 2, main._NO_KEYS)
-        self.assertAlmostEqual(g.cv_marks[g.player.tile], 0.5)   # some aos poucos
+        self.assertAlmostEqual(g.cv_marks[("zumbi", tile)], 0.5)   # some aos poucos
+        self.assertAlmostEqual(g.cv_marks[("porta", tile)], 1.0)
+        g.draw_hud()                                      # HUD com a contagem por classe
         g.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_c))
         self.assertFalse(g.show_cv)
         g.frame(1 / 60, main._NO_KEYS)

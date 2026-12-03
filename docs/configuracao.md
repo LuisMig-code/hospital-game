@@ -164,10 +164,10 @@ Caminhos dos sheets: `CHARACTER_SHEET`, `ATTACK_SHEET`, `DAMAGE_SHEET`, `ZOMBIE_
 
 | Constante | Valor | Descrição |
 |---|---|---|
-| `CV_MODEL` | `models/zumbi_tiles.npz` | Classificador treinado (`tools/cv_train.py`); sem ele, C só avisa |
+| `CV_MODEL` | `models/zumbi_tiles.npz` | Classificadores treinados (uma linha de pesos por classe, `tools/cv_train.py`); sem ele, C só avisa |
 | `CV_INTERVAL` | 0.1 | Segundos entre duas análises do quadro |
 | `CV_FADE` | 0.25 | Segundos para uma marca aparecer ou sumir (evita piscar) |
-| `CV_COLOR` | (255, 70, 70) | Vermelho suave da marcação |
+| `CV_COLORS` | zumbi (255, 70, 70), porta (70, 140, 255), elevador (255, 150, 40), kit (80, 220, 110) | Cor suave da marcação de cada classe: vermelho, azul, laranja e verde |
 | `CV_ALPHA` | 80 | Opacidade máxima do preenchimento (a borda fina usa o dobro) |
 
 A geometria da janela e dos atributos (`PAD_X`, `PAD_UP`, `CELL`, `BINS`, `HUE_BINS`) fica em `cv_detector.py`: mudar qualquer uma delas exige gerar o dataset e treinar de novo.

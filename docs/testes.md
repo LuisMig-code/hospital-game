@@ -110,9 +110,11 @@ venv\Scripts\python.exe -m unittest tests.test_fov        # um arquivo
 ### `tests/test_cv.py`
 - Geometria: tiles que aparecem na imagem (inclusive pedaços e câmera negativa em mapa pequeno) e janela 48×80 com o tile embaixo, no meio.
 - Atributos: formato, ordem dos tiles e valores finitos. O mesmo pedaço do mundo dá os mesmos atributos com a câmera em outro lugar.
-- Sem modelo: o detector fica desligado e não marca nada.
-- Com o modelo do repositório, em 4 andares que não foram usados no treino: revocação e precisão ≥ 0,8. Um andar sem zumbis (com e sem névoa) fica sem marcas.
-- Tecla C: liga e desliga (sem modelo, só avisa); a marca chega ao máximo em `CV_FADE` e some aos poucos; desligar apaga as marcas. A análise roda em segundo plano e o resultado é recolhido no quadro seguinte.
+- Sem modelo: o detector fica desligado e não marca nada em nenhuma classe.
+- O modelo do repositório tem as 4 classes (zumbi, porta, elevador, kit), um limiar por classe e uma cor em `CV_COLORS` para cada.
+- Em 4 andares que não foram usados no treino, **para cada classe**: revocação e precisão ≥ 0,8 (só tiles dentro da imagem).
+- Um andar sem zumbis (com e sem névoa) fica sem vermelho, e pelo menos metade das portas à vista é achada.
+- Tecla C: liga e desliga (sem modelo, só avisa); as marcas de cada (classe, tile) chegam ao máximo em `CV_FADE` e somem aos poucos, cada classe por conta própria; o HUD desenha a contagem por classe; desligar apaga as marcas. A análise roda em segundo plano e o resultado é recolhido no quadro seguinte.
 
 Para treinar o detector de novo (por exemplo, depois de mudar sprites ou atributos):
 

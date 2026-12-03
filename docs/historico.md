@@ -2,6 +2,12 @@
 
 Registro do que foi implementado em cada etapa, da mais recente para a mais antiga. Ao adicionar algo novo, inclua uma entrada aqui e atualize os outros documentos afetados.
 
+## 2026-12-02 — Visão computacional: portas, elevadores e kits — branch `cv-implementation`
+- A tecla **C** também marca **portas** em azul (os 2 tiles, aberta ou fechada), **elevadores** em laranja (os 2 tiles de parede, chegada e saída) e **kits médicos** em verde, olhando só os pixels.
+- Um SVM linear por classe sobre os mesmos atributos HOG + cor (`cv_detector.CLASSES`). O modelo guarda os pesos, viés e limiar de cada classe. `CV_COLOR` virou `CV_COLORS`. O HUD mostra `CV: Z · P · E · K`.
+- O gerador de dados abre e fecha portas, sorteia a animação dos elevadores e visita de propósito as salas com elevador e com kit (100 andares). Com a névoa, portas, elevadores e kits contam nos tiles já descobertos (escurecidos).
+- No teste, em andares nunca vistos (precisão / revocação): zumbi 0,94 / 0,93; porta 0,98 / 0,95; elevador 0,97 / 0,98; kit 0,98 / 0,88. O kit escurecido pela névoa é o mais difícil (revocação 0,67).
+
 ## 2026-12-02 — Visão computacional (tecla C) — branch `cv-implementation`
 - **C** liga um detector de zumbis que olha **só os pixels** do quadro desenhado e pinta de **vermelho suave** os tiles onde vê um zumbi. Funciona com e sem névoa e em qualquer zoom.
 - Novo `cv_detector.py`. Cada tile visível vira uma janela de 48×80 px (o tile e o corpo acima dele), com atributos HOG e de cor. Um SVM linear decide se há zumbi. A análise roda numa thread a cada 0,1 s, e as marcas entram e saem suavemente.
