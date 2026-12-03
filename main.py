@@ -6,11 +6,14 @@ Uso:
 
 Controles: WASD/setas movem, Shift corre, Espaço ataca (zumbi colado) / pega o kit embaixo ou do lado /
 abre/fecha a porta à frente / ataca, H usa o kit médico, roda do mouse dá zoom, R gera nova dungeon,
-G liga/desliga o grid, V liga/desliga a névoa, ESC sai.
+G liga/desliga o grid, V liga/desliga a névoa, C liga/desliga a visão computacional
+(marca os tiles com zumbi), ESC sai.
 """
 import math
 import random
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pygame
 
@@ -19,6 +22,7 @@ from dungeon import FLOOR, generate
 from fov import Vision
 from lighting import FogLayer, Light
 from player import DIRS, Player, _facing_for
+from cv_detector import TileDetector, surface_rgb
 from combat import FloatingText, apply_attack, texts_for
 from elevators import ElevatorActor
 from video import FloorVideo
@@ -97,6 +101,13 @@ class Game:
             self.tiles = self.props = None
         self.show_grid = True
         self.show_fog = True
+        self.show_cv = False               # visão computacional (C)
+        self.cv = TileDetector()           # classificador de tiles (models/); sem ele, C só avisa
+        self.cv_found = set()              # tiles da última análise
+        self.cv_marks = {}                 # tile -> intensidade da marcação (0..1)
+        self.cv_timer, self.cv_ms = 0.0, 0.0
+        self.cv_pool = ThreadPoolExecutor(max_workers=1)   # análise fora do quadro (numpy/OpenCV soltam o GIL)
+        self.cv_job = None
         self.map_board = MapBoard()        # mapa (M): quadro carregado uma vez
         self.map_open = False
         self.map_time = 0.0                # piscar do personagem no mapa
@@ -124,6 +135,7 @@ class Game:
         if getattr(self, "video", None) is not None:      # R no meio do vídeo: para o som
             self.video.close()
         self.map_open = False
+        self.cv_found, self.cv_marks, self.cv_job = set(), {}, None   # marcas do andar anterior
         self.dungeon = generate(seed, S.MAP_W, S.MAP_H)
         self.map_surf = build_map_surface(self.dungeon, self.tiles, self.props)
         self.current_room = None           # sala onde o personagem está (mostra o nome ao entrar)
@@ -353,9 +365,9 @@ class Game:
         cy = max(0, min(cy, mh - vh)) if mh > vh else (mh - vh) / 2
         return round(cx), round(cy)
 
-    def draw_world(self):
-        """Desenha o mundo numa superfície do tamanho da área visível e
-        escala para a tela de acordo com o zoom."""
+    def render_view(self):
+        """O mundo como aparece na tela, em pixels do mundo (zoom 1x), antes
+        de escalar: mapa, atores, névoa e números de dano. Devolve (view, cam)."""
         cam = self.camera()
         view = pygame.Surface(self.view_size())
         view.fill(S.COLOR_BG)
@@ -370,6 +382,58 @@ class Game:
             fog, pos = self.fog.render(cam, view.get_size())
             view.blit(fog, pos)
         self.draw_damage_texts(view, cam)    # por cima da névoa, para ler bem
+        return view, cam
+
+    def update_cv(self, view, cam, dt):
+        """Visão computacional (C): a cada CV_INTERVAL analisa os pixels do
+        quadro (antes de qualquer marcação) e atualiza as marcas, que entram
+        e saem em CV_FADE segundos."""
+        if not (self.show_cv and self.cv.ready):
+            self.cv_marks.clear()
+            return
+        if self.map_open:                     # pausado: só mantém as marcas
+            return
+        job = self.cv_job
+        if job is not None and job.done():    # análise pronta (roda numa thread, sem travar o quadro)
+            self.cv_found, self.cv_ms = job.result()
+            self.cv_job = None
+        self.cv_timer -= dt
+        if self.cv_timer <= 0 and self.cv_job is None:
+            self.cv_timer = S.CV_INTERVAL
+            self.cv_job = self.cv_pool.submit(self._detect, surface_rgb(view), cam)
+        step = dt / S.CV_FADE
+        for tile in self.cv_found:
+            self.cv_marks[tile] = min(1.0, self.cv_marks.get(tile, 0.0) + step)
+        for tile in list(self.cv_marks):
+            if tile not in self.cv_found:
+                self.cv_marks[tile] -= step
+                if self.cv_marks[tile] <= 0:
+                    del self.cv_marks[tile]
+
+    def _detect(self, rgb, cam):
+        t0 = time.perf_counter()
+        found = self.cv.detect(rgb, cam)
+        return found, (time.perf_counter() - t0) * 1000
+
+    def draw_cv(self, view, cam):
+        """Vermelho suave (com borda fina) nos tiles marcados."""
+        if not self.cv_marks:
+            return
+        t = S.TILE
+        if getattr(self, "_cv_tile", None) is None:
+            self._cv_tile = pygame.Surface((t, t), pygame.SRCALPHA)
+            self._cv_tile.fill((*S.CV_COLOR, S.CV_ALPHA))
+            pygame.draw.rect(self._cv_tile, (*S.CV_COLOR, min(255, S.CV_ALPHA * 2)), (0, 0, t, t), 1)
+        for (tx, ty), k in self.cv_marks.items():
+            self._cv_tile.set_alpha(round(255 * k))
+            view.blit(self._cv_tile, (tx * t - cam[0], ty * t - cam[1]))
+
+    def draw_world(self, dt=0.0):
+        """Desenha o mundo numa superfície do tamanho da área visível e
+        escala para a tela de acordo com o zoom."""
+        view, cam = self.render_view()
+        self.update_cv(view, cam, dt)         # analisa o quadro antes de pintar as marcas
+        self.draw_cv(view, cam)
         dest = self.world_screen              # abaixo da tarja do HUD
         size = dest.get_size()
         if view.get_size() == size:
@@ -540,7 +604,8 @@ class Game:
         tx, ty = p.tile
         right = S.SCREEN_W - 12
         top = self._text(f"Andar {self.floor}   Abatidos: {self.horde.killed}", (right, mid - 1), anchor="bottomright")
-        info = self._text(f"Seed: {self.run_seed}   Tile: ({tx}, {ty})   Zoom: {self.zoom:.1f}x",
+        cv = f"   CV: {len(self.cv_found)} tiles · {self.cv_ms:.0f} ms" if self.show_cv else ""
+        info = self._text(f"Seed: {self.run_seed}   Tile: ({tx}, {ty})   Zoom: {self.zoom:.1f}x{cv}",
                           (right, mid + 2), (170, 170, 170), font=small, anchor="topright")
 
         # Meio: mensagem temporária (nome da sala, kit guardado, porta bloqueada...)
@@ -552,7 +617,7 @@ class Game:
         self.draw_controls()
 
     CONTROLS = ("[WASD] andar  [Shift] correr  [Espaço] atacar/pegar/porta  [H] kit médico  [M] mapa  "
-                "[Roda] zoom  [R] nova  [G] grid  [V] névoa  [ESC] sair")
+                "[Roda] zoom  [R] nova  [G] grid  [V] névoa  [C] visão  [ESC] sair")
 
     def draw_controls(self):
         """Ajuda dos controles num painel pequeno no rodapé."""
@@ -692,6 +757,8 @@ class Game:
             self.show_grid = not self.show_grid
         if key == pygame.K_v:
             self.show_fog = not self.show_fog
+        if key == pygame.K_c:
+            self.toggle_cv()
         if key == pygame.K_h:
             self.use_medkit()
         if self.phase == "video" and key in (pygame.K_SPACE, pygame.K_RETURN):
@@ -704,6 +771,14 @@ class Game:
             self.change_zoom(getattr(e, "precise_y", e.y))
         return True
 
+    def toggle_cv(self):
+        if not self.cv.ready:
+            self.show_message("Modelo de visão não treinado (tools/cv_train.py)", 2.5)
+            return
+        self.show_cv = not self.show_cv
+        self.cv_timer = 0.0                # analisa já no próximo quadro
+        self.show_message("Visão computacional: " + ("ligada" if self.show_cv else "desligada"))
+
     def frame(self, dt, keys):
         """Um quadro: lógica (pulada com o mapa aberto) e desenho."""
         if self.map_open:
@@ -711,7 +786,7 @@ class Game:
         else:
             self.step(dt, keys)
         if not self.draw_floor_video():    # vídeo da troca de andar ocupa a tela toda
-            self.draw_world()
+            self.draw_world(dt)
             self.draw_hit_flash()
             self.draw_hud()
             self.draw_game_over()

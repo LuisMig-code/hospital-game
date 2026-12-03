@@ -2,6 +2,13 @@
 
 Registro do que foi implementado em cada etapa, da mais recente para a mais antiga. Ao adicionar algo novo, inclua uma entrada aqui e atualize os outros documentos afetados.
 
+## 2026-12-02 — Visão computacional (tecla C) — branch `cv-implementation`
+- **C** liga um detector de zumbis que olha **só os pixels** do quadro desenhado e pinta de **vermelho suave** os tiles onde vê um zumbi. Funciona com e sem névoa e em qualquer zoom.
+- Novo `cv_detector.py`. Cada tile visível vira uma janela de 48×80 px (o tile e o corpo acima dele), com atributos HOG e de cor. Um SVM linear decide se há zumbi. A análise roda numa thread a cada 0,1 s, e as marcas entram e saem suavemente.
+- Treino com quadros gerados pelo próprio jogo e rotulados pelas posições dos zumbis (só no treino): `tools/cv_dataset.py` (80 andares) e `tools/cv_train.py` (hard negatives, limiar pela validação, teste em andares nunca vistos). O modelo `models/zumbi_tiles.npz` vai no repositório. No teste: precisão 0,95, revocação 0,93 por tile.
+- `draw_world` foi dividido: `render_view()` monta o quadro (usado também pelo gerador de dados), e as marcas são pintadas depois da análise.
+- Novas constantes `CV_*`, `tests/test_cv.py`, e `dataset/` no `.gitignore`. O HOG e o SVM ficaram em numpy, porque o OpenCV 5 não traz mais `HOGDescriptor` nem `cv2.ml`.
+
 ## 2026-11-12 — Mapa (tecla M)
 - **M** abre o mapa do que já foi descoberto, sobre o quadro de prancheta (`Worn Pixel Art Hospital Map Board_map.png`), e pausa o jogo; M ou ESC fecham.
 - Salas que ainda têm zumbi vivo nascido nelas em **vermelho claro**, salas limpas na cor normal; portas já abertas alguma vez em **verde**, nunca abertas em **carmesim**; elevadores (a saída em amarelo depois de descoberta), kits vistos e o personagem piscando.

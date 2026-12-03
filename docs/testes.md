@@ -107,6 +107,20 @@ venv\Scripts\python.exe -m unittest tests.test_fov        # um arquivo
 - Evento `MOUSEWHEEL` muda o alvo; o desenho funciona em zooms fracionários, e a área visível é a tela abaixo da tarja do HUD ÷ zoom.
 - Tarja do HUD: o topo (`HUD_BAR_H` px) fica preto fora dos textos e barras, e o mundo preenche tudo abaixo dela; a câmera centraliza o personagem na área do mundo.
 
+### `tests/test_cv.py`
+- Geometria: tiles que aparecem na imagem (inclusive pedaços e câmera negativa em mapa pequeno) e janela 48×80 com o tile embaixo, no meio.
+- Atributos: formato, ordem dos tiles e valores finitos. O mesmo pedaço do mundo dá os mesmos atributos com a câmera em outro lugar.
+- Sem modelo: o detector fica desligado e não marca nada.
+- Com o modelo do repositório, em 4 andares que não foram usados no treino: revocação e precisão ≥ 0,8. Um andar sem zumbis (com e sem névoa) fica sem marcas.
+- Tecla C: liga e desliga (sem modelo, só avisa); a marca chega ao máximo em `CV_FADE` e some aos poucos; desligar apaga as marcas. A análise roda em segundo plano e o resultado é recolhido no quadro seguinte.
+
+Para treinar o detector de novo (por exemplo, depois de mudar sprites ou atributos):
+
+```bash
+venv\Scripts\python.exe tools/cv_dataset.py        # ~2 min, gera dataset/cv_tiles.npz
+venv\Scripts\python.exe tools/cv_train.py          # ~2 min, grava models/zumbi_tiles.npz e mostra as métricas
+```
+
 ### `tests/test_tileset.py`
 - Piso: 32 blocos de 96×96, e todo piso citado nos temas existe.
 - Paredes: 6 estilos × 6 peças recortadas, sem nenhum pixel do fundo magenta; peças escaladas para o grid (faixas 32×64, pilares e detalhes 64×64, parede baixa 64×32).
@@ -129,4 +143,4 @@ venv\Scripts\python.exe -m unittest tests.test_fov        # um arquivo
 venv\Scripts\python.exe main.py 42
 ```
 
-Confira: atacar com Espaço nas 4 direções (zumbis piscando, números de dano, barra de vida, zumbi afundando ao morrer, contador de abatidos), zumbis saindo do chão ao entrar numa sala e vagando sem atravessar o personagem, nascer no canto superior esquerdo, Espaço abrindo/fechando portas, movimento alinhado ao grid, corrida e barra de estamina, névoa suave e luz tremulando, sombras, personagem semitransparente atrás de porta, zoom suave pela roda do mouse (1x a 2x), R/G/V.
+Confira: atacar com Espaço nas 4 direções (zumbis piscando, números de dano, barra de vida, zumbi afundando ao morrer, contador de abatidos), zumbis saindo do chão ao entrar numa sala e vagando sem atravessar o personagem, nascer no canto superior esquerdo, Espaço abrindo/fechando portas, movimento alinhado ao grid, corrida e barra de estamina, névoa suave e luz tremulando, sombras, personagem semitransparente atrás de porta, zoom suave pela roda do mouse (1x a 2x), R/G/V, e C com os zumbis marcados de vermelho suave (HUD com `CV: N tiles · X ms`).

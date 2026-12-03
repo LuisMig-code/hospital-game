@@ -21,12 +21,14 @@
 | `map_view.py` | Mapa do andar (M): situação das salas, desenho do descoberto sobre o quadro, legenda e resumo | `MapBoard`, `room_status`, `discovered_rooms` |
 | `items.py` | Kit médico no chão: spawn por sala (40%), flutuar e desenho | `MedKit`, `spawn_medkits` |
 | `sprites.py` | Recorta os sprite sheets do personagem (andando, atacando, levando dano, pegando e usando o kit), do kit médico e do zumbi | `load_animations`, `load_attack_animations`, `load_damage_animations`, `load_kit_animations`, `load_medkit_item`, `load_zombie_animations`, `load_zombie_kind_animations` |
+| `cv_detector.py` | Visão computacional (C): atributos HOG + cor de cada tile do quadro desenhado e classificador linear que diz onde há zumbi (só pixels, nada do estado do jogo) | `TileDetector`, `features`, `tiles_in_view`, `window_rect`, `surface_rgb` |
 | `tileset.py` | Piso, paredes e portas novos (recorte) e montagem do mapa por tema | `Tileset`, `render_map`, `theme_at`, `load_floor_blocks`, `load_wall_pieces`, `load_door_pieces` |
 
 Dependências entre módulos (setas = "usa"):
 
 ```
-main ──► dungeon, doors, player, fov, sprites, tileset, settings
+main ──► dungeon, doors, player, fov, sprites, tileset, cv_detector, settings
+cv_detector ► settings (numpy + OpenCV; não usa pygame nem o estado do jogo)
 dungeon ► doors (place_doors, no fim de generate)
 doors ──► dungeon (WALL)
 player ─► settings
@@ -50,7 +52,7 @@ sprites ► settings
    - cria a `Horde` (3–5 zumbis enterrados por sala, longe do spawn) e os kits médicos (`spawn_medkits`);
    - cria a `Vision` e a névoa (`FogLayer`, toda preta).
 3. A cada frame (`Game.run`):
-   - eventos de teclado (R, G, V, H, M, Espaço, ESC) e da roda do mouse (→ `change_zoom`), tratados em `Game.handle_event` (devolve False para sair); com o mapa aberto, só M/ESC (fechar), R e fechar a janela valem;
+   - eventos de teclado (R, G, V, C, H, M, Espaço, ESC) e da roda do mouse (→ `change_zoom`), tratados em `Game.handle_event` (devolve False para sair); com o mapa aberto, só M/ESC (fechar), R e fechar a janela valem;
    - `Game.frame(dt, teclas)` roda a lógica (`step`, pulada com o mapa aberto — jogo pausado) e desenha;
    - Espaço → `action()`: primeiro `toggle_door()` (`try_toggle` muda o estado da porta, `draw_door` redesenha só aquela área do `map_surf` e a visão é recalculada com `update_vision(force=True)`); se não há porta à frente nem embaixo do personagem → `player.request_attack()` (antes disso: zumbi colado → ataca; parado em cima de kit → pega); H → `use_medkit()`;
    - a lógica do quadro fica em `Game.step(dt, teclas)` (os testes a usam sem janela):
@@ -64,6 +66,8 @@ sprites ► settings
 
 ## Ordem de desenho (`draw_world`)
 
+`render_view()` monta o quadro do mundo (itens 1 a 6) e devolve `(view, cam)`; `draw_world` passa esse quadro para a visão computacional, pinta as marcas (item 7) e escala para a tela. O gerador de dados do treino (`tools/cv_dataset.py`) usa o mesmo `render_view`.
+
 O mundo é desenhado numa superfície do tamanho da área visível (`view_size()` = área do mundo — a tela abaixo da tarja do HUD, `world_rect` — ÷ zoom) e depois escalado para a tela:
 
 1. mapa pré-renderizado (piso + sombras das paredes + paredes + portas no estado atual);
@@ -71,7 +75,8 @@ O mundo é desenhado numa superfície do tamanho da área visível (`view_size()
 3. personagem, zumbis visíveis, kits e móveis na tela (`draw_actors`, inclusive os que estão morrendo), cada um com sua sombra (zumbis com piscar de dano e barra de vida), **ordenados pela altura dos pés** — quem está mais embaixo na tela fica na frente; com a névoa ligada, só aparecem zumbis em tiles visíveis;
 4. sobreposição: a metade de cima de uma porta da parede de cima, semitransparente, se o personagem está atrás dela (`draw_door_overlap`);
 5. luz em volta do personagem (`Light.draw`) e névoa suave (`FogLayer.render`) — as duas só com a névoa ligada (V);
-6. números de dano flutuando (por cima da névoa, para ler bem).
+6. números de dano flutuando (por cima da névoa, para ler bem);
+7. visão computacional ligada (C): os pixels do quadro (1 a 6, ainda **sem** marcas) vão para a análise numa thread (`update_cv`), e os tiles marcados ganham o vermelho suave (`draw_cv`). As marcas nunca entram na análise.
 
 O mundo escalado vai para `world_screen` (subsurface da tela abaixo da tarja). O HUD (vida, estamina, kits, mensagens temporárias, andar, abatidos, seed, tile, zoom) é desenhado direto na tela, numa **tarja preta no topo** que não cobre o mapa, com sombra no texto; os controles ficam num painel semitransparente no rodapé. Não muda de tamanho com o zoom.
 

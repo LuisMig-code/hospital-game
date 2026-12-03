@@ -159,3 +159,15 @@ Caminhos dos sheets: `CHARACTER_SHEET`, `ATTACK_SHEET`, `DAMAGE_SHEET`, `ZOMBIE_
 | `FLOOR_FADE_TIME` | 1.2 | Segundos da tela escura com "Andar N" entre andares (só sem o vídeo) |
 | `FLOOR_VIDEO_TEXT_TIME` | 2.0 | Últimos segundos do vídeo com "Andar N" aparecendo por cima |
 | `FLOOR_VIDEO_VOLUME` | 0.8 | Volume do som do vídeo (0 a 1) |
+
+## Visão computacional (tecla C)
+
+| Constante | Valor | Descrição |
+|---|---|---|
+| `CV_MODEL` | `models/zumbi_tiles.npz` | Classificador treinado (`tools/cv_train.py`); sem ele, C só avisa |
+| `CV_INTERVAL` | 0.1 | Segundos entre duas análises do quadro |
+| `CV_FADE` | 0.25 | Segundos para uma marca aparecer ou sumir (evita piscar) |
+| `CV_COLOR` | (255, 70, 70) | Vermelho suave da marcação |
+| `CV_ALPHA` | 80 | Opacidade máxima do preenchimento (a borda fina usa o dobro) |
+
+A geometria da janela e dos atributos (`PAD_X`, `PAD_UP`, `CELL`, `BINS`, `HUE_BINS`) fica em `cv_detector.py`: mudar qualquer uma delas exige gerar o dataset e treinar de novo.

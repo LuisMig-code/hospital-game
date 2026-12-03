@@ -12,3 +12,6 @@ assets/personagem/damage_frames/
 assets/personagem/medkit_frames/
 assets/cenario/pieces/
 assets/cenario/elevator_frames/
+
+# Dados de treino da visão computacional (tools/cv_dataset.py)
+dataset/

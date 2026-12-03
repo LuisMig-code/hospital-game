@@ -46,6 +46,7 @@ Vida: o personagem tem **10**; zumbis a até 5 tiles vão atrás dele e cada gol
 | R | Começar uma run nova (andar 1, seed aleatória) |
 | G | Mostrar/esconder o grid |
 | V | Ligar/desligar a névoa de guerra e a iluminação (mostra o mapa inteiro) |
+| C | Ligar/desligar a **visão computacional**: marca de vermelho suave os tiles onde a imagem mostra um zumbi |
 | ESC | Sair |
 
 ## Estrutura de pastas
@@ -63,6 +64,10 @@ lighting.py          névoa com bordas suaves e luz em volta do personagem
 sprites.py           recorte dos sprite sheets (personagem andando/atacando e zumbi)
 tileset.py           recorte do tileset do hospital e desenho do mapa
 map_view.py          mapa do andar (tecla M) sobre o quadro de prancheta
+cv_detector.py       visão computacional (tecla C): acha zumbis nos pixels do quadro
+models/              classificador treinado da visão computacional (zumbi_tiles.npz)
+tools/cv_dataset.py  gera os dados de treino da visão (quadros do jogo + rótulos)
+tools/cv_train.py    treina e avalia o classificador e grava models/zumbi_tiles.npz
 tools/export_frames.py   exporta os recortes em PNG para conferência
 tests/               testes unitários (unittest)
 assets/personagem/   sprite sheet do personagem
