@@ -8,6 +8,7 @@ Jogo top-down feito em **Python + Pygame (pygame-ce)**. Cada partida gera, a par
 |---|---|
 | [arquitetura.md](arquitetura.md) | Módulos, loop do jogo e ordem de desenho |
 | [sistemas.md](sistemas.md) | Geração da dungeon, portas, zumbis, combate, movimento, estamina, visão, câmera/zoom, renderização do mapa e efeitos visuais |
+| [bot.md](bot.md) | O bot que joga sozinho, passo a passo: o que ele sabe, sala, leitura, caminho, combate, destravar, estados, gravação e log |
 | [assets.md](assets.md) | Sprite sheet do personagem, tileset do hospital e como os recortes funcionam |
 | [configuracao.md](configuracao.md) | Todas as constantes de `settings.py` |
 | [testes.md](testes.md) | Como rodar os testes e o que cada um cobre |
@@ -38,12 +39,6 @@ A mesma seed sempre gera a mesma dungeon (layout e variações visuais).
 | Espaço | Zumbi colado → **ataca**. Senão, na frente do **elevador de saída** → entra. Senão, parado em cima ou do lado de um **kit médico** → pega. Senão, porta à frente (ou embaixo) → abre/fecha. Senão → **ataca** com a faca na direção em que ele está virado (dano em área) |
 | H | Usa um kit médico guardado (+2 de vida) |
 | M | Abre/fecha o **mapa** do que já foi descoberto (pausa o jogo): salas com zumbis em vermelho claro, portas já abertas em verde e nunca abertas em carmesim |
-
-Objetivo: cada andar começa com o personagem saindo de um **elevador**; ache o **elevador de saída** (numa sala longe) e aperte **Espaço** na frente dele para ir ao próximo andar (vida e kits continuam). Morrer começa uma run nova no andar 1.
-
-Salas temáticas: cada sala é uma Recepção, Enfermaria, Emergência, Centro cirúrgico, Necrotério ou Depósito, com parede, porta, piso e **móveis com colisão** do tema (veja [sistemas.md](sistemas.md)).
-
-Vida: o personagem tem **10**; zumbis a até 5 tiles vão atrás dele e cada golpe tira **2** e o empurra para longe do zumbi. Zumbi que sobrevive a um golpe da faca também é lançado 1 tile para longe. Vida 0 é **game over** e a mesma dungeon recomeça.
 | Roda do mouse | Zoom contínuo e suave entre 1x e 2x (para cima aproxima) |
 | R | Começar uma run nova (andar 1, seed aleatória) |
 | G | Mostrar/esconder o grid |
@@ -52,6 +47,14 @@ Vida: o personagem tem **10**; zumbis a até 5 tiles vão atrás dele e cada gol
 | B | Liga/desliga o **bot**: ele ataca os zumbis a até 2 tiles e anda pela sala até a visão computacional ter lido todos os tiles dela (liga a C junto) |
 | F9 | Começa/termina a **gravação** da tela: vídeo `.mp4` e log `.jsonl` em `gravacoes/` |
 | ESC | Sair |
+
+Objetivo: cada andar começa com o personagem saindo de um **elevador**; ache o **elevador de saída** (numa sala longe) e aperte **Espaço** na frente dele para ir ao próximo andar (vida e kits continuam). Morrer começa uma run nova no andar 1.
+
+Salas temáticas: cada sala é uma Recepção, Enfermaria, Emergência, Centro cirúrgico, Necrotério ou Depósito, com parede, porta, piso e **móveis com colisão** do tema (veja [sistemas.md](sistemas.md)).
+
+Vida: o personagem tem **10**; zumbis a até 5 tiles vão atrás dele e cada golpe tira **2** e o empurra para longe do zumbi. Zumbi que sobrevive a um golpe da faca também é lançado 1 tile para longe. Vida 0 é **game over** e a mesma dungeon recomeça.
+
+Bot: com **B** (ou `--bot`) o jogo joga sozinho; por enquanto ele lê a sala onde está e para. Como ele decide cada passo está em [bot.md](bot.md).
 
 ## Estrutura de pastas
 

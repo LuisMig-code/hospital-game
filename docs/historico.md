@@ -2,6 +2,21 @@
 
 Registro do que foi implementado em cada etapa, da mais recente para a mais antiga. Ao adicionar algo novo, inclua uma entrada aqui e atualize os outros documentos afetados.
 
+## 2026-12-05 — Documentação do bot — branch `cv-implementation`
+- Novo [bot.md](bot.md) com o algoritmo do bot passo a passo:
+  - o que ele pode saber;
+  - o laço de cada quadro (diagrama);
+  - a sala por flood fill, o que conta como lido e a fórmula dos alvos;
+  - o objetivo com linha de visão, o BFS e quando o caminho é refeito;
+  - o combate e os cuidados com o Espaço;
+  - as três formas de destravar;
+  - os estados (diagrama) e como as teclas chegam ao jogo;
+  - o formato do log com um exemplo;
+  - a referência das funções e do estado interno;
+  - as limitações.
+- `README.md` ganhou o link para o novo documento no índice. A tabela de controles, que estava partida ao meio por três parágrafos, foi consertada.
+- `sistemas.md` agora aponta para o novo documento.
+
 ## 2026-12-05 — Bot que lê a sala e gravação da tela — branch `cv-implementation`
 - **B** liga um bot (`bot.py`) que joga no lugar do teclado. Ele anda pela sala onde está até que todo tile dela tenha estado visível numa análise da visão computacional, e então mostra "Sala lida". Antes de explorar, sempre ataca zumbis a até 2 tiles: vira para a direção de maior dano e aperta Espaço.
 - O bot vê zumbis, portas, elevadores e kits **só pela visão computacional**. Paredes, móveis e portas, para o caminho, vêm do mapa, mas só nos tiles já descobertos. Ele não lê a horda nem os kits.

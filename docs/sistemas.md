@@ -367,6 +367,8 @@ Resultado atual, em quadros inteiros de seeds nunca vistas, por tile:
 
 ## Bot: leitura da sala — tecla B (`bot.py`, `main.py`)
 
+> O algoritmo completo, com diagramas, estados, referência das funções e como ler o log, está em [bot.md](bot.md).
+
 **B** liga/desliga um bot que joga no lugar do teclado. Nesta primeira etapa ele **lê a sala inteira** onde está e para. Ligar o bot liga também a visão computacional (C), porque é por ela que ele enxerga. Desligar a C desliga o bot. `main.py --bot [seed]` já começa com o bot e a gravação ligados.
 
 **De onde vem a informação** (como um jogador olhando a tela):
