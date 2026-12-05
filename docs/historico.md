@@ -2,6 +2,15 @@
 
 Registro do que foi implementado em cada etapa, da mais recente para a mais antiga. Ao adicionar algo novo, inclua uma entrada aqui e atualize os outros documentos afetados.
 
+## 2026-12-05 — Bot que lê a sala e gravação da tela — branch `cv-implementation`
+- **B** liga um bot (`bot.py`) que joga no lugar do teclado. Ele anda pela sala onde está até que todo tile dela tenha estado visível numa análise da visão computacional, e então mostra "Sala lida". Antes de explorar, sempre ataca zumbis a até 2 tiles: vira para a direção de maior dano e aperta Espaço.
+- O bot vê zumbis, portas, elevadores e kits **só pela visão computacional**. Paredes, móveis e portas, para o caminho, vêm do mapa, mas só nos tiles já descobertos. Ele não lê a horda nem os kits.
+- Caminho por BFS (8 direções, sem cortar quina), até um tile que **enxerga** o alvo. Se trava, evita o tile por um tempo; alvos sem caminho são abandonados e registrados no log.
+- O jogo guarda, a cada análise, os tiles vistos e inteiros na imagem (`Game.cv_seen`) e conta as análises (`cv_count`). `cv_sync` faz a análise na hora, para os testes.
+- **F9** grava a tela (`recorder.py`): vídeo `.mp4` a 30 quadros/s (thread + `cv2.VideoWriter`) e um log `.jsonl` com as análises, decisões, ataques e o fim da sala, com tempo e número do quadro. Ficam em `gravacoes/`, fora do git. `main.py --bot` começa com o bot e gravando; `--gravar` só grava.
+- HUD: `BOT: explorando lidos/total`, `combate` ou `sala lida` e `● REC`. Na tela: os tiles da sala ainda não lidos, o caminho e o objetivo do bot. Os controles no rodapé ganharam B e F9.
+- Novos `tests/test_bot.py` e `tests/test_recorder.py` e constantes `BOT_*` e `REC_*`.
+
 ## 2026-12-02 — Visão computacional: portas, elevadores e kits — branch `cv-implementation`
 - A tecla **C** também marca **portas** em azul (os 2 tiles, aberta ou fechada), **elevadores** em laranja (os 2 tiles de parede, chegada e saída) e **kits médicos** em verde, olhando só os pixels.
 - Um SVM linear por classe sobre os mesmos atributos HOG + cor (`cv_detector.CLASSES`). O modelo guarda os pesos, viés e limiar de cada classe. `CV_COLOR` virou `CV_COLORS`. O HUD mostra `CV: Z · P · E · K`.

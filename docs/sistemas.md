@@ -364,3 +364,71 @@ Resultado atual, em quadros inteiros de seeds nunca vistas, por tile:
 | porta | 0,98 | 0,95 | 0,96 | escurecida: revocação 0,87 |
 | elevador | 0,97 | 0,98 | 0,97 | |
 | kit | 0,98 | 0,88 | 0,93 | à vista 0,92; escurecido 0,67 |
+
+## Bot: leitura da sala — tecla B (`bot.py`, `main.py`)
+
+**B** liga/desliga um bot que joga no lugar do teclado. Nesta primeira etapa ele **lê a sala inteira** onde está e para. Ligar o bot liga também a visão computacional (C), porque é por ela que ele enxerga. Desligar a C desliga o bot. `main.py --bot [seed]` já começa com o bot e a gravação ligados.
+
+**De onde vem a informação** (como um jogador olhando a tela):
+- zumbis, portas, elevadores e kits vêm **só** da visão computacional (`Game.cv_found`);
+- paredes, piso, móveis e portas, para achar o caminho, vêm do mapa, mas **só nos tiles já descobertos** (`vision.explored`), que são os que aparecem na tela;
+- do personagem, o bot usa o tile, a direção, a vida e se ele está ocupado (atacando, levando dano...).
+
+O bot nunca lê a horda nem a lista de kits.
+
+**Teclas.** `RoomBot.update(game, dt)` devolve um `BotInput` com as teclas de movimento seguradas no quadro e se apertou Espaço ou H. `Game.frame` usa isso no lugar do teclado. As regras são as mesmas do jogador: parado, apertar outra direção primeiro só vira; o Espaço segue a ordem de `Game.action`.
+
+**A sala, como o bot a conhece** (`room_region`): os tiles de chão já descobertos ligados ao tile do personagem, em 4 direções, **sem atravessar portas**. Os móveis entram, porque são chão. A `frontier` são os vizinhos dessa região ainda não descobertos: enquanto houver algum, a sala ainda não apareceu inteira.
+
+**Lido.** A cada análise da visão computacional, o jogo guarda em `Game.cv_seen` os tiles que o personagem via naquele quadro **e** que estavam inteiros na imagem (no zoom 2x, a visão passa da borda da tela). O bot junta esses tiles em `covered`. A sala está **lida** quando todo tile da região está em `covered` e não há fronteira.
+
+**Prioridades a cada quadro:**
+1. **Combate.** Se a visão computacional vê um zumbi a até `BOT_ENGAGE_RADIUS` (2) tiles, em Chebyshev:
+   - o bot termina o passo e para;
+   - escolhe a direção do golpe que mais machuca o zumbi (`attack_direction`, pelo `combat.damage_map`); todo tile a até 2 é alcançável;
+   - vira para ela, se preciso, e aperta Espaço.
+   
+   Com o zumbi a 2 tiles e uma porta à frente ou embaixo, ou o elevador logo acima, o bot não aperta Espaço, porque abriria a porta ou entraria no elevador: espera o zumbi chegar. Zumbi a 2 tiles que não chega depois de `BOT_MAX_FAR_ATTACKS` golpes é ignorado por `BOT_IGNORE_TIME`.
+2. **Explorar.**
+   - Os alvos são os tiles da sala ainda não lidos e a fronteira.
+   - Um BFS em 8 direções, sem cortar quina, só por tiles descobertos e andáveis e desviando dos zumbis vistos, acha o caminho até o tile mais próximo que fica a até `BOT_GOAL_REACH` (2) de um alvo **e o enxerga** (sem parede no meio, `view_goal`).
+   - O caminho é refeito a cada tile e a cada análise. Andando, o bot segura a direção do próximo trecho, para emendar sem pausa.
+3. **Fim.** Sem alvos, o estado vira `sala_lida`: aparece "Sala lida — P portas · E elevador · K kits · Z zumbis à vista", contando o que a visão computacional achou na sala e nas paredes em volta. Daí em diante o bot só luta.
+
+**Destravar.**
+- Sem sair do tile por `BOT_STUCK_TIME` (1,5 s), por exemplo por causa de um zumbi que a visão não viu, o próximo tile do caminho fica proibido por `BOT_STUCK_FORGET`.
+- Parado num objetivo sem conseguir ler o alvo, o bot desiste dos alvos ali perto.
+- Alvo sem caminho fica **inalcançável** e não segura o fim.
+
+Tudo isso vai para o log da gravação.
+
+**Na tela** (desenhado depois da análise, nunca entra nela):
+- contorno branco discreto nos tiles da sala ainda não lidos;
+- pontos ciano no caminho e um quadrado no objetivo;
+- HUD com `BOT: explorando lidos/total`, `combate` ou `sala lida`.
+
+O bot zera o estado num andar novo, e espera durante a chegada do elevador e no game over.
+
+Em 23 seeds testadas (0 a 13, 21, 34, 42, 55, 89, 144, 233, 377 e "hospital"), o bot leu a sala inicial inteira (todo tile de chão do retângulo da sala) em 1 a 33 s de jogo, abatendo até 8 zumbis. Em só uma delas (seed 2) levou um golpe.
+
+## Gravação da tela — F9 (`recorder.py`, `main.py`)
+
+**F9** começa/termina uma gravação. No modo `--bot`, ela já começa ligada; `main.py --gravar` grava jogando normalmente. Cada gravação cria em `gravacoes/` (fora do git) um par de arquivos com o mesmo nome, `AAAA-MM-DD_HH-MM-SS_seed<N>`:
+
+- **`.mp4`**: a janela inteira como aparece (mundo, marcas da visão computacional, caminho do bot, HUD), a `REC_FPS` (30) quadros por segundo de jogo. A cópia dos pixels (`pygame.image.tobytes`) é feita no quadro; converter e gravar (`cv2.VideoWriter`, codec mp4v) fica numa thread. Se a fila (`REC_QUEUE`) enche, o quadro é perdido, mas o jogo não trava. Sem OpenCV, só o log é gravado.
+- **`.jsonl`**: um objeto JSON por linha, sempre com `t` (segundos de gravação) e `quadro` (número do quadro do vídeo), para achar o momento no vídeo. Eventos:
+
+| Evento | Campos |
+|---|---|
+| `gravacao`, `run`, `andar` | seed, andar e número de salas |
+| `bot` | `ligado` |
+| `reset` | `motivo` |
+| `analise` | número da análise, tile, vida, tiles dos zumbis vistos, contagem acumulada de portas, elevadores e kits, tiles já lidos |
+| `decisao` | tile, `alvo` (objetivo do caminho), alvos que faltam, tamanho da sala |
+| `ataque` | tile, direção, zumbi, dano esperado, vida |
+| `travado` | tile e o tile que passou a evitar |
+| `inalcancavel` | os alvos abandonados |
+| `ignora_zumbi` | o zumbi ignorado |
+| `sala_lida` | tiles da sala, inalcançáveis, portas, elevadores, kits e zumbis à vista |
+
+O HUD mostra `● REC` em vermelho enquanto grava. Ao parar, aparece o nome do arquivo.

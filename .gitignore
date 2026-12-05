@@ -15,3 +15,6 @@ assets/cenario/elevator_frames/
 
 # Dados de treino da visão computacional (tools/cv_dataset.py)
 dataset/
+
+# Gravações da tela (F9 / --bot): vídeos e logs
+gravacoes/

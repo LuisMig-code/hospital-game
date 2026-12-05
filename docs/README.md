@@ -23,6 +23,8 @@ venv\Scripts\python.exe -m pip install -r requirements.txt
 venv\Scripts\python.exe main.py            # seed aleatória
 venv\Scripts\python.exe main.py 42         # seed específica
 venv\Scripts\python.exe main.py hospital   # seed em texto também funciona
+venv\Scripts\python.exe main.py --bot 42   # o bot joga (lê a sala) e a tela é gravada
+venv\Scripts\python.exe main.py --gravar   # joga normalmente, gravando a tela
 ```
 
 A mesma seed sempre gera a mesma dungeon (layout e variações visuais).
@@ -47,6 +49,8 @@ Vida: o personagem tem **10**; zumbis a até 5 tiles vão atrás dele e cada gol
 | G | Mostrar/esconder o grid |
 | V | Ligar/desligar a névoa de guerra e a iluminação (mostra o mapa inteiro) |
 | C | Ligar/desligar a **visão computacional**: marca os tiles onde a imagem mostra um zumbi (vermelho), uma porta (azul), um elevador (laranja) ou um kit médico (verde) |
+| B | Liga/desliga o **bot**: ele ataca os zumbis a até 2 tiles e anda pela sala até a visão computacional ter lido todos os tiles dela (liga a C junto) |
+| F9 | Começa/termina a **gravação** da tela: vídeo `.mp4` e log `.jsonl` em `gravacoes/` |
 | ESC | Sair |
 
 ## Estrutura de pastas
@@ -65,11 +69,14 @@ sprites.py           recorte dos sprite sheets (personagem andando/atacando e zu
 tileset.py           recorte do tileset do hospital e desenho do mapa
 map_view.py          mapa do andar (tecla M) sobre o quadro de prancheta
 cv_detector.py       visão computacional (tecla C): acha zumbis, portas, elevadores e kits nos pixels do quadro
+bot.py               bot (tecla B): lê a sala inteira pela visão computacional, atacando antes os zumbis perto
+recorder.py          gravação da tela (F9): vídeo MP4 + log .jsonl em gravacoes/
 models/              classificador treinado da visão computacional (zumbi_tiles.npz)
 tools/cv_dataset.py  gera os dados de treino da visão (quadros do jogo + rótulos)
 tools/cv_train.py    treina e avalia o classificador e grava models/zumbi_tiles.npz
 tools/export_frames.py   exporta os recortes em PNG para conferência
 tests/               testes unitários (unittest)
+gravacoes/           vídeos e logs gravados (fora do git)
 assets/personagem/   sprite sheet do personagem
 assets/background/   tileset do hospital (pisos, paredes, portas)
 assets/monster/      sprite sheets dos zumbis (clássico, médico, enfermeira, cadeirante)

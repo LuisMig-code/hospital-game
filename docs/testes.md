@@ -123,6 +123,17 @@ venv\Scripts\python.exe tools/cv_dataset.py        # ~2 min, gera dataset/cv_til
 venv\Scripts\python.exe tools/cv_train.py          # ~2 min, grava models/zumbi_tiles.npz e mostra as métricas
 ```
 
+### `tests/test_bot.py`
+- Sala como o bot a conhece: para nas portas, inclui os móveis, usa só os tiles descobertos e tem fronteira enquanto a sala não apareceu inteira.
+- Caminho: não corta quina, desvia de móveis, zumbis e porta fechada, e não passa por tile não descoberto. O objetivo precisa enxergar o alvo (parede no meio não vale).
+- Golpe: todo tile a até 2 do personagem é alcançado pela direção escolhida, com o dano do `damage_map`.
+- Com uma visão computacional falsa: zumbi colado faz o bot virar e depois apertar Espaço, sem andar; zumbi a 3 tiles não impede de explorar; sala toda vista dá `sala_lida` com a mensagem; fora do jogo normal (chegada do elevador), nada.
+- No jogo de verdade (seed 42, sem janela, análise síncrona): B liga o bot e a C. Em até 60 s de jogo, ele lê a sala inicial inteira, todos os tiles de chão do retângulo da sala, sem morrer. B desliga.
+
+### `tests/test_recorder.py`
+- Grava 20 quadros e um evento: o `.jsonl` tem o evento inicial, o tempo certo e o nome sem espaço; o `.mp4` abre no OpenCV com o tamanho da superfície. O teste é pulado sem OpenCV.
+- Desligado, não grava nada. F9 liga e desliga e mostra onde salvou.
+
 ### `tests/test_tileset.py`
 - Piso: 32 blocos de 96×96, e todo piso citado nos temas existe.
 - Paredes: 6 estilos × 6 peças recortadas, sem nenhum pixel do fundo magenta; peças escaladas para o grid (faixas 32×64, pilares e detalhes 64×64, parede baixa 64×32).
@@ -145,4 +156,4 @@ venv\Scripts\python.exe tools/cv_train.py          # ~2 min, grava models/zumbi_
 venv\Scripts\python.exe main.py 42
 ```
 
-Confira: atacar com Espaço nas 4 direções (zumbis piscando, números de dano, barra de vida, zumbi afundando ao morrer, contador de abatidos), zumbis saindo do chão ao entrar numa sala e vagando sem atravessar o personagem, nascer no canto superior esquerdo, Espaço abrindo/fechando portas, movimento alinhado ao grid, corrida e barra de estamina, névoa suave e luz tremulando, sombras, personagem semitransparente atrás de porta, zoom suave pela roda do mouse (1x a 2x), R/G/V, e C com os zumbis marcados de vermelho suave (HUD com `CV: N tiles · X ms`).
+Confira: atacar com Espaço nas 4 direções (zumbis piscando, números de dano, barra de vida, zumbi afundando ao morrer, contador de abatidos), zumbis saindo do chão ao entrar numa sala e vagando sem atravessar o personagem, nascer no canto superior esquerdo, Espaço abrindo/fechando portas, movimento alinhado ao grid, corrida e barra de estamina, névoa suave e luz tremulando, sombras, personagem semitransparente atrás de porta, zoom suave pela roda do mouse (1x a 2x), R/G/V, C com os zumbis marcados de vermelho suave (HUD com `CV: N tiles · X ms`), e `main.py --bot 42`: o bot luta e anda até "Sala lida", e o vídeo e o log aparecem em `gravacoes/`.

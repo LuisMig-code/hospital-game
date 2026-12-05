@@ -171,3 +171,24 @@ Caminhos dos sheets: `CHARACTER_SHEET`, `ATTACK_SHEET`, `DAMAGE_SHEET`, `ZOMBIE_
 | `CV_ALPHA` | 80 | Opacidade máxima do preenchimento (a borda fina usa o dobro) |
 
 A geometria da janela e dos atributos (`PAD_X`, `PAD_UP`, `CELL`, `BINS`, `HUE_BINS`) fica em `cv_detector.py`: mudar qualquer uma delas exige gerar o dataset e treinar de novo.
+
+## Bot (tecla B)
+
+| Constante | Valor | Descrição |
+|---|---|---|
+| `BOT_ENGAGE_RADIUS` | 2 | Zumbi visto a até isso (tiles, Chebyshev): o bot ataca antes de explorar |
+| `BOT_GOAL_REACH` | 2 | O bot anda até ficar a isso de um tile da sala ainda não lido (e enxergando-o) |
+| `BOT_STUCK_TIME` | 1.5 | Segundos sem sair do tile: passa a evitar o próximo tile do caminho (ou desiste do alvo, se já está no objetivo) |
+| `BOT_STUCK_FORGET` | 3.0 | Por quantos segundos evita esse tile |
+| `BOT_MAX_FAR_ATTACKS` | 3 | Golpes seguidos num zumbi a 2 tiles que não chega: passa a ignorá-lo |
+| `BOT_IGNORE_TIME` | 3.0 | Por quantos segundos ignora esse zumbi |
+| `BOT_PATH_COLOR` | (80, 220, 230) | Caminho e objetivo do bot na tela (ciano) |
+| `BOT_TODO_COLOR` | (255, 255, 255) | Contorno dos tiles da sala ainda não lidos |
+
+## Gravação da tela (F9)
+
+| Constante | Valor | Descrição |
+|---|---|---|
+| `REC_DIR` | `gravacoes/` | Pasta dos vídeos `.mp4` e logs `.jsonl` (fora do git) |
+| `REC_FPS` | 30 | Quadros por segundo do vídeo (um quadro a cada 1/30 s de jogo) |
+| `REC_QUEUE` | 120 | Quadros esperando para gravar; cheia, perde quadros em vez de travar |

@@ -193,3 +193,18 @@ CV_COLORS = {                   # cor suave da marcação de cada classe (cv_det
     "kit": (80, 220, 110),          # verde
 }
 CV_ALPHA = 80                   # opacidade máxima do preenchimento (0-255)
+
+# Bot (tecla B): lê a sala inteira com a visão computacional, atacando antes os zumbis perto
+BOT_ENGAGE_RADIUS = 2           # zumbi visto a até isso (tiles, Chebyshev): ataca antes de explorar
+BOT_GOAL_REACH = 2              # anda até ficar a isso (tiles) do tile da sala ainda não lido
+BOT_STUCK_TIME = 1.5            # segundos sem sair do tile: evita o próximo tile do caminho
+BOT_STUCK_FORGET = 3.0          # por quantos segundos evita esse tile
+BOT_MAX_FAR_ATTACKS = 3         # golpes seguidos num zumbi a 2 tiles que não chega: passa a ignorá-lo
+BOT_IGNORE_TIME = 3.0           # por quantos segundos
+BOT_PATH_COLOR = (80, 220, 230)    # caminho planejado (ciano)
+BOT_TODO_COLOR = (255, 255, 255)   # contorno dos tiles da sala ainda não lidos
+
+# Gravação da tela (F9; no modo bot liga sozinha): vídeo MP4 + log .jsonl
+REC_DIR = ROOT / "gravacoes"
+REC_FPS = 30                    # quadros por segundo do vídeo
+REC_QUEUE = 120                 # quadros esperando para gravar (cheia: perde quadros, não trava)

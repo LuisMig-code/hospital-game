@@ -7,7 +7,11 @@ Uso:
 Controles: WASD/setas movem, Shift corre, Espaço ataca (zumbi colado) / pega o kit embaixo ou do lado /
 abre/fecha a porta à frente / ataca, H usa o kit médico, roda do mouse dá zoom, R gera nova dungeon,
 G liga/desliga o grid, V liga/desliga a névoa, C liga/desliga a visão computacional
-(marca os tiles com zumbi, porta, elevador e kit), ESC sai.
+(marca os tiles com zumbi, porta, elevador e kit), B liga/desliga o bot (lê a sala inteira),
+F9 liga/desliga a gravação da tela, ESC sai.
+
+    venv\\Scripts\\python.exe main.py --bot 42   # já começa com o bot e gravando
+    venv\\Scripts\\python.exe main.py --gravar   # grava jogando normalmente
 """
 import math
 import random
@@ -23,6 +27,8 @@ from fov import Vision
 from lighting import FogLayer, Light
 from player import DIRS, Player, _facing_for
 from cv_detector import CLASSES as CV_CLASSES, TileDetector, surface_rgb
+from bot import RoomBot
+from recorder import ScreenRecorder
 from combat import FloatingText, apply_attack, texts_for
 from elevators import ElevatorActor
 from video import FloorVideo
@@ -66,7 +72,7 @@ def build_grid_surface(dungeon):
 
 
 class Game:
-    def __init__(self, seed):
+    def __init__(self, seed, bot=False, record=False):
         pygame.init()
         pygame.display.set_caption("Dungeon")
         self.screen = pygame.display.set_mode((S.SCREEN_W, S.SCREEN_H))
@@ -108,6 +114,11 @@ class Game:
         self.cv_timer, self.cv_ms = 0.0, 0.0
         self.cv_pool = ThreadPoolExecutor(max_workers=1)   # análise fora do quadro (numpy/OpenCV soltam o GIL)
         self.cv_job = None
+        self.cv_seen = set()               # tiles visíveis (e inteiros na imagem) na última análise
+        self.cv_count = 0                  # análises prontas (o bot conta o que já leu)
+        self.cv_sync = False               # testes: analisa na hora, sem a thread
+        self.recorder = ScreenRecorder()   # F9: vídeo MP4 + log .jsonl em gravacoes/
+        self.bot = None                    # B: RoomBot jogando no lugar do teclado
         self.map_board = MapBoard()        # mapa (M): quadro carregado uma vez
         self.map_open = False
         self.map_time = 0.0                # piscar do personagem no mapa
@@ -115,12 +126,17 @@ class Game:
         self.zoom = S.ZOOM_MIN             # zoom atual (vai suavemente até o alvo)
         self.zoom_target = S.ZOOM_MIN      # zoom pedido pela roda do mouse
         self.new_run(seed)
+        if record or bot:
+            self.toggle_record()
+        if bot:
+            self.toggle_bot()
 
     # ---------------------------------------------------------------- andares
     def new_run(self, seed):
         """Run nova: andar 1, vida cheia, sem kits."""
         self.run_seed = seed
         self.floor = 1
+        self.recorder.log({"evento": "run", "seed": str(seed)})
         self.new_level(seed)
 
     def next_floor(self):
@@ -136,6 +152,7 @@ class Game:
             self.video.close()
         self.map_open = False
         self.cv_found, self.cv_marks, self.cv_job = self._cv_empty(), {}, None   # marcas do andar anterior
+        self.cv_seen = set()
         self.dungeon = generate(seed, S.MAP_W, S.MAP_H)
         self.map_surf = build_map_surface(self.dungeon, self.tiles, self.props)
         self.current_room = None           # sala onde o personagem está (mostra o nome ao entrar)
@@ -165,6 +182,8 @@ class Game:
         self.player_visible = False
         self.update_vision()
         print(f"Seed: {seed} -> {len(self.dungeon.rooms)} salas (andar {getattr(self, 'floor', 1)})")
+        self.recorder.log({"evento": "andar", "andar": self.floor, "seed": str(seed),
+                           "salas": len(self.dungeon.rooms)})
 
     def action(self):
         """Espaço, nesta ordem:
@@ -395,12 +414,18 @@ class Game:
             return
         job = self.cv_job
         if job is not None and job.done():    # análise pronta (roda numa thread, sem travar o quadro)
-            self.cv_found, self.cv_ms = job.result()
+            self.cv_found, self.cv_ms, self.cv_seen = job.result()
+            self.cv_count += 1
             self.cv_job = None
         self.cv_timer -= dt
         if self.cv_timer <= 0 and self.cv_job is None:
             self.cv_timer = S.CV_INTERVAL
-            self.cv_job = self.cv_pool.submit(self._detect, surface_rgb(view), cam)
+            seen = self.seen_in_view(cam, view.get_size())
+            if self.cv_sync:                  # testes: na hora
+                self.cv_found, self.cv_ms, self.cv_seen = self._detect(surface_rgb(view), cam, seen)
+                self.cv_count += 1
+            else:
+                self.cv_job = self.cv_pool.submit(self._detect, surface_rgb(view), cam, seen)
         step = dt / S.CV_FADE
         found = {(c, tile) for c, tiles in self.cv_found.items() for tile in tiles}
         for key in found:
@@ -415,10 +440,19 @@ class Game:
     def _cv_empty():
         return {c: set() for c in CV_CLASSES}
 
-    def _detect(self, rgb, cam):
+    def _detect(self, rgb, cam, seen=frozenset()):
         t0 = time.perf_counter()
         found = self.cv.detect(rgb, cam)
-        return found, (time.perf_counter() - t0) * 1000
+        return found, (time.perf_counter() - t0) * 1000, seen
+
+    def seen_in_view(self, cam, size):
+        """Tiles que o personagem vê agora e que aparecem inteiros na imagem
+        (no zoom 2x a visão passa da borda da tela): é o que uma análise da
+        visão computacional deste quadro "lê"."""
+        t = S.TILE
+        x0, y0 = -(-cam[0] // t), -(-cam[1] // t)                 # primeiro tile inteiro
+        x1, y1 = (cam[0] + size[0]) // t - 1, (cam[1] + size[1]) // t - 1
+        return frozenset((x, y) for x, y in self.vision.visible if x0 <= x <= x1 and y0 <= y <= y1)
 
     def draw_cv(self, view, cam):
         """Cor suave (com borda fina) da classe em cada tile marcado:
@@ -438,12 +472,31 @@ class Game:
             img.set_alpha(round(255 * k))
             view.blit(img, (tx * t - cam[0], ty * t - cam[1]))
 
+    def draw_bot(self, view, cam):
+        """Bot ligado: contorno dos tiles da sala ainda não lidos, o caminho
+        planejado (pontos) e o objetivo (quadrado)."""
+        bot = self.bot
+        if bot is None or bot.state == "esperando":
+            return
+        t = S.TILE
+        todo = pygame.Surface((t, t), pygame.SRCALPHA)
+        pygame.draw.rect(todo, (*S.BOT_TODO_COLOR, 70), (2, 2, t - 4, t - 4), 1)
+        for x, y in bot.region - bot.covered:
+            view.blit(todo, (x * t - cam[0], y * t - cam[1]))
+        color = S.BOT_PATH_COLOR
+        for x, y in bot.path:
+            pygame.draw.circle(view, color, (x * t + t // 2 - cam[0], y * t + t // 2 - cam[1]), 3)
+        if bot.goal is not None:
+            gx, gy = bot.goal
+            pygame.draw.rect(view, color, (gx * t + 6 - cam[0], gy * t + 6 - cam[1], t - 12, t - 12), 2)
+
     def draw_world(self, dt=0.0):
         """Desenha o mundo numa superfície do tamanho da área visível e
         escala para a tela de acordo com o zoom."""
         view, cam = self.render_view()
         self.update_cv(view, cam, dt)         # analisa o quadro antes de pintar as marcas
         self.draw_cv(view, cam)
+        self.draw_bot(view, cam)              # caminho do bot (também fora da análise)
         dest = self.world_screen              # abaixo da tarja do HUD
         size = dest.get_size()
         if view.get_size() == size:
@@ -614,6 +667,17 @@ class Game:
         tx, ty = p.tile
         right = S.SCREEN_W - 12
         top = self._text(f"Andar {self.floor}   Abatidos: {self.horde.killed}", (right, mid - 1), anchor="bottomright")
+        status = []
+        if self.bot is not None:
+            done, total = self.bot.progress()
+            label = {"explorando": f"explorando {done}/{total}", "sala_lida": "sala lida"}
+            status.append((f"BOT: {label.get(self.bot.state, self.bot.state)}", (120, 220, 235)))
+        if self.recorder.active:
+            status.append(("● REC", (235, 60, 60)))
+        left_edge = top.left
+        for text, color in reversed(status):
+            left_edge = self._text(text, (left_edge - 18, mid - 1), color, anchor="bottomright").left
+        top = top.union(pygame.Rect(left_edge, top.y, top.right - left_edge, top.h))
         cv = ""
         if self.show_cv:   # zumbis, portas, elevadores, kits
             n = self.cv_found
@@ -630,8 +694,8 @@ class Game:
 
         self.draw_controls()
 
-    CONTROLS = ("[WASD] andar  [Shift] correr  [Espaço] atacar/pegar/porta  [H] kit médico  [M] mapa  "
-                "[Roda] zoom  [R] nova  [G] grid  [V] névoa  [C] visão  [ESC] sair")
+    CONTROLS = ("[WASD] andar  [Shift] correr  [Espaço] ação  [H] kit  [M] mapa  "
+                "[Roda] zoom  [R] nova  [G] grid  [V] névoa  [C] visão  [B] bot  [F9] gravar  [ESC] sair")
 
     def draw_controls(self):
         """Ajuda dos controles num painel pequeno no rodapé."""
@@ -773,6 +837,10 @@ class Game:
             self.show_fog = not self.show_fog
         if key == pygame.K_c:
             self.toggle_cv()
+        if key == pygame.K_b:
+            self.toggle_bot()
+        if key == pygame.K_F9:
+            self.toggle_record()
         if key == pygame.K_h:
             self.use_medkit()
         if self.phase == "video" and key in (pygame.K_SPACE, pygame.K_RETURN):
@@ -792,12 +860,47 @@ class Game:
         self.show_cv = not self.show_cv
         self.cv_timer = 0.0                # analisa já no próximo quadro
         self.show_message("Visão computacional: " + ("ligada" if self.show_cv else "desligada"))
+        if not self.show_cv and self.bot is not None:   # o bot enxerga pela visão computacional
+            self.toggle_bot()
+
+    def toggle_bot(self):
+        """B: liga/desliga o bot. Ele enxerga pela visão computacional, que
+        liga junto."""
+        if self.bot is not None:
+            self.bot = None
+            self.recorder.log({"evento": "bot", "ligado": False})
+            self.show_message("Bot desligado")
+            return
+        if not self.cv.ready:
+            self.show_message("Bot precisa da visão computacional (tools/cv_train.py)", 2.5)
+            return
+        if not self.show_cv:
+            self.show_cv, self.cv_timer = True, 0.0
+        self.recorder.log({"evento": "bot", "ligado": True})
+        self.bot = RoomBot(log=self.recorder.log)
+        self.show_message("Bot ligado: lendo a sala")
+
+    def toggle_record(self):
+        """F9: começa/termina a gravação (vídeo + log em gravacoes/)."""
+        if self.recorder.active:
+            self.recorder.stop()
+            self.show_message(f"Gravação salva em {S.REC_DIR.name}/{self.recorder.video_path.stem}", 3.0)
+        else:
+            self.recorder.start(self.run_seed)
+            self.show_message("Gravando a tela  [F9] parar")
 
     def frame(self, dt, keys):
         """Um quadro: lógica (pulada com o mapa aberto) e desenho."""
         if self.map_open:
             self.map_time += dt
         else:
+            if self.bot is not None:           # o bot joga no lugar do teclado
+                inp = self.bot.update(self, dt)
+                keys = inp.keys
+                if inp.space:
+                    self.action()
+                if inp.heal:
+                    self.use_medkit()
             self.step(dt, keys)
         if not self.draw_floor_video():    # vídeo da troca de andar ocupa a tela toda
             self.draw_world(dt)
@@ -806,12 +909,14 @@ class Game:
             self.draw_game_over()
             self.draw_floor_fade()
             self.draw_map()
+        self.recorder.capture(self.screen, dt)
 
     def run(self):
         while True:
             dt = min(self.clock.tick(S.FPS) / 1000, 0.05)
             for e in pygame.event.get():
                 if not self.handle_event(e):
+                    self.recorder.stop()
                     return
             self.frame(dt, pygame.key.get_pressed())
             pygame.display.flip()
@@ -826,8 +931,11 @@ _NO_KEYS = _NoKeys()
 
 
 def main():
-    seed = " ".join(sys.argv[1:]) if len(sys.argv) > 1 else random.randrange(1_000_000)
-    Game(seed).run()
+    args = sys.argv[1:]
+    bot, record = "--bot" in args, "--gravar" in args
+    args = [a for a in args if a not in ("--bot", "--gravar")]
+    seed = " ".join(args) if args else random.randrange(1_000_000)
+    Game(seed, bot=bot, record=record).run()
     pygame.quit()
 
 
