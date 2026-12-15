@@ -8,7 +8,7 @@ Jogo top-down feito em **Python + Pygame (pygame-ce)**. Cada partida gera, a par
 |---|---|
 | [arquitetura.md](arquitetura.md) | Módulos, loop do jogo e ordem de desenho |
 | [sistemas.md](sistemas.md) | Geração da dungeon, portas, zumbis, combate, movimento, estamina, visão, câmera/zoom, renderização do mapa e efeitos visuais |
-| [bot.md](bot.md) | O bot que joga sozinho, passo a passo: o que ele sabe, sala, leitura, caminho, combate, destravar, estados, gravação e log |
+| [bot.md](bot.md) | O bot que joga sozinho, passo a passo: o que ele sabe, sala, leitura, caminho, busca em profundidade pelas portas, kits, cura, elevador, combate, destravar, estados, gravação e log |
 | [assets.md](assets.md) | Sprite sheet do personagem, tileset do hospital e como os recortes funcionam |
 | [configuracao.md](configuracao.md) | Todas as constantes de `settings.py` |
 | [testes.md](testes.md) | Como rodar os testes e o que cada um cobre |
@@ -24,7 +24,7 @@ venv\Scripts\python.exe -m pip install -r requirements.txt
 venv\Scripts\python.exe main.py            # seed aleatória
 venv\Scripts\python.exe main.py 42         # seed específica
 venv\Scripts\python.exe main.py hospital   # seed em texto também funciona
-venv\Scripts\python.exe main.py --bot 42   # o bot joga (lê a sala) e a tela é gravada
+venv\Scripts\python.exe main.py --bot 42   # o bot joga (explora o andar até o elevador) e a tela é gravada
 venv\Scripts\python.exe main.py --gravar   # joga normalmente, gravando a tela
 ```
 
@@ -44,7 +44,7 @@ A mesma seed sempre gera a mesma dungeon (layout e variações visuais).
 | G | Mostrar/esconder o grid |
 | V | Ligar/desligar a névoa de guerra e a iluminação (mostra o mapa inteiro) |
 | C | Ligar/desligar a **visão computacional**: marca os tiles onde a imagem mostra um zumbi (vermelho), uma porta (azul), um elevador (laranja) ou um kit médico (verde) |
-| B | Liga/desliga o **bot**: ele ataca os zumbis a até 2 tiles e anda pela sala até a visão computacional ter lido todos os tiles dela (liga a C junto) |
+| B | Liga/desliga o **bot** (liga a C junto): ataca os zumbis a até 2 tiles, lê cada sala pela visão computacional, pega os kits, atravessa as portas em profundidade e entra no elevador de saída assim que o vê |
 | F9 | Começa/termina a **gravação** da tela: vídeo `.mp4` e log `.jsonl` em `gravacoes/` |
 | ESC | Sair |
 
@@ -54,7 +54,7 @@ Salas temáticas: cada sala é uma Recepção, Enfermaria, Emergência, Centro c
 
 Vida: o personagem tem **10**; zumbis a até 5 tiles vão atrás dele e cada golpe tira **2** e o empurra para longe do zumbi. Zumbi que sobrevive a um golpe da faca também é lançado 1 tile para longe. Vida 0 é **game over** e a mesma dungeon recomeça.
 
-Bot: com **B** (ou `--bot`) o jogo joga sozinho; por enquanto ele lê a sala onde está e para. Como ele decide cada passo está em [bot.md](bot.md).
+Bot: com **B** (ou `--bot`) o jogo joga sozinho, andar por andar. Como ele decide cada passo está em [bot.md](bot.md); `tools/bot_eval.py` mede o bot em várias seeds.
 
 ## Estrutura de pastas
 
@@ -72,12 +72,13 @@ sprites.py           recorte dos sprite sheets (personagem andando/atacando e zu
 tileset.py           recorte do tileset do hospital e desenho do mapa
 map_view.py          mapa do andar (tecla M) sobre o quadro de prancheta
 cv_detector.py       visão computacional (tecla C): acha zumbis, portas, elevadores e kits nos pixels do quadro
-bot.py               bot (tecla B): lê a sala inteira pela visão computacional, atacando antes os zumbis perto
+bot.py               bot (tecla B): explora o andar (DFS pelas portas) pela visão computacional e pega o elevador
 recorder.py          gravação da tela (F9): vídeo MP4 + log .jsonl em gravacoes/
 models/              classificador treinado da visão computacional (zumbi_tiles.npz)
 tools/cv_dataset.py  gera os dados de treino da visão (quadros do jogo + rótulos)
 tools/cv_train.py    treina e avalia o classificador e grava models/zumbi_tiles.npz
 tools/export_frames.py   exporta os recortes em PNG para conferência
+tools/bot_eval.py    mede o bot sem janela em várias seeds
 tests/               testes unitários (unittest)
 gravacoes/           vídeos e logs gravados (fora do git)
 assets/personagem/   sprite sheet do personagem

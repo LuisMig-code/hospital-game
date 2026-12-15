@@ -473,8 +473,9 @@ class Game:
             view.blit(img, (tx * t - cam[0], ty * t - cam[1]))
 
     def draw_bot(self, view, cam):
-        """Bot ligado: contorno dos tiles da sala ainda não lidos, o caminho
-        planejado (pontos) e o objetivo (quadrado)."""
+        """Bot ligado: contorno dos tiles da sala ainda não lidos, as portas já
+        resolvidas (X discreto), a porta da travessia (contorno forte), o
+        caminho planejado (pontos) e o objetivo (quadrado)."""
         bot = self.bot
         if bot is None or bot.state == "esperando":
             return
@@ -484,7 +485,18 @@ class Game:
         for x, y in bot.region - bot.covered:
             view.blit(todo, (x * t - cam[0], y * t - cam[1]))
         color = S.BOT_PATH_COLOR
-        for x, y in bot.path:
+        for door in self.dungeon.doors:                  # portas resolvidas pela DFS
+            if min(door.tiles) in bot.tried:
+                for x, y in door.tiles:
+                    r = pygame.Rect(x * t + 12 - cam[0], y * t + 12 - cam[1], t - 24, t - 24)
+                    pygame.draw.line(view, (*color, 120), r.topleft, r.bottomright, 1)
+                    pygame.draw.line(view, (*color, 120), r.topright, r.bottomleft, 1)
+        c = bot.crossing or bot.back
+        if c is not None:                                # porta da travessia (ou da volta)
+            door = self.dungeon.door_at.get(c["key"])
+            for x, y in (door.tiles if door else [c["key"]]):
+                pygame.draw.rect(view, color, (x * t + 2 - cam[0], y * t + 2 - cam[1], t - 4, t - 4), 2)
+        for x, y in bot.path or ():                       # None: sem caminho
             pygame.draw.circle(view, color, (x * t + t // 2 - cam[0], y * t + t // 2 - cam[1]), 3)
         if bot.goal is not None:
             gx, gy = bot.goal
@@ -669,9 +681,7 @@ class Game:
         top = self._text(f"Andar {self.floor}   Abatidos: {self.horde.killed}", (right, mid - 1), anchor="bottomright")
         status = []
         if self.bot is not None:
-            done, total = self.bot.progress()
-            label = {"explorando": f"explorando {done}/{total}", "sala_lida": "sala lida"}
-            status.append((f"BOT: {label.get(self.bot.state, self.bot.state)}", (120, 220, 235)))
+            status.append((f"BOT: {self.bot.label()}", (120, 220, 235)))
         if self.recorder.active:
             status.append(("● REC", (235, 60, 60)))
         left_edge = top.left

@@ -365,53 +365,54 @@ Resultado atual, em quadros inteiros de seeds nunca vistas, por tile:
 | elevador | 0,97 | 0,98 | 0,97 | |
 | kit | 0,98 | 0,88 | 0,93 | à vista 0,92; escurecido 0,67 |
 
-## Bot: leitura da sala — tecla B (`bot.py`, `main.py`)
+## Bot: explorar o andar — tecla B (`bot.py`, `main.py`)
 
 > O algoritmo completo, com diagramas, estados, referência das funções e como ler o log, está em [bot.md](bot.md).
 
-**B** liga/desliga um bot que joga no lugar do teclado. Nesta primeira etapa ele **lê a sala inteira** onde está e para. Ligar o bot liga também a visão computacional (C), porque é por ela que ele enxerga. Desligar a C desliga o bot. `main.py --bot [seed]` já começa com o bot e a gravação ligados.
+**B** liga/desliga um bot que joga no lugar do teclado. Ele lê cada sala, pega os kits, atravessa as portas numa **busca em profundidade** e entra no **elevador de saída** assim que o acha; no andar novo, recomeça. Ligar o bot liga também a visão computacional (C), porque é por ela que ele enxerga. Desligar a C desliga o bot. `main.py --bot [seed]` já começa com o bot e a gravação ligados.
 
 **De onde vem a informação** (como um jogador olhando a tela):
-- zumbis, portas, elevadores e kits vêm **só** da visão computacional (`Game.cv_found`);
+- zumbis, portas, elevadores e kits vêm **só** da visão computacional (`Game.cv_found`). Uma porta só vira caminho se o mapa confirma que o tile visto é porta;
 - paredes, piso, móveis e portas, para achar o caminho, vêm do mapa, mas **só nos tiles já descobertos** (`vision.explored`), que são os que aparecem na tela;
-- do personagem, o bot usa o tile, a direção, a vida e se ele está ocupado (atacando, levando dano...).
+- do personagem, o bot usa o tile, a direção, a vida, os kits guardados e se ele está ocupado (atacando, levando dano...).
 
-O bot nunca lê a horda nem a lista de kits.
+O bot nunca lê a horda nem a lista de kits do chão.
 
 **Teclas.** `RoomBot.update(game, dt)` devolve um `BotInput` com as teclas de movimento seguradas no quadro e se apertou Espaço ou H. `Game.frame` usa isso no lugar do teclado. As regras são as mesmas do jogador: parado, apertar outra direção primeiro só vira; o Espaço segue a ordem de `Game.action`.
 
-**A sala, como o bot a conhece** (`room_region`): os tiles de chão já descobertos ligados ao tile do personagem, em 4 direções, **sem atravessar portas**. Os móveis entram, porque são chão. A `frontier` são os vizinhos dessa região ainda não descobertos: enquanto houver algum, a sala ainda não apareceu inteira.
+**Nós e arestas.** Um nó (`room_region`) são os tiles de chão já descobertos ligados ao personagem, em 4 direções, **sem atravessar portas**: uma sala, um corredor, ou os dois quando há abertura sem porta. As arestas são as portas.
 
-**Lido.** A cada análise da visão computacional, o jogo guarda em `Game.cv_seen` os tiles que o personagem via naquele quadro **e** que estavam inteiros na imagem (no zoom 2x, a visão passa da borda da tela). O bot junta esses tiles em `covered`. A sala está **lida** quando todo tile da região está em `covered` e não há fronteira.
+**Lido.** A cada análise da visão computacional, o jogo guarda em `Game.cv_seen` os tiles que o personagem via naquele quadro **e** que estavam inteiros na imagem (no zoom 2x, a visão passa da borda da tela). O bot junta esses tiles em `covered`. O nó está **lido** quando todo tile dele está em `covered` e não há vizinho ainda não descoberto (`frontier`).
 
 **Prioridades a cada quadro:**
-1. **Combate.** Se a visão computacional vê um zumbi a até `BOT_ENGAGE_RADIUS` (2) tiles, em Chebyshev:
-   - o bot termina o passo e para;
-   - escolhe a direção do golpe que mais machuca o zumbi (`attack_direction`, pelo `combat.damage_map`); todo tile a até 2 é alcançável;
+1. **Combate.** Zumbi visto a até `BOT_ENGAGE_RADIUS` (2) tiles, em Chebyshev (indo ao elevador, só o colado):
+   - termina o passo e para;
+   - escolhe a direção do golpe que mais machuca o zumbi (`attack_direction`, pelo `combat.damage_map`);
    - vira para ela, se preciso, e aperta Espaço.
-   
-   Com o zumbi a 2 tiles e uma porta à frente ou embaixo, ou o elevador logo acima, o bot não aperta Espaço, porque abriria a porta ou entraria no elevador: espera o zumbi chegar. Zumbi a 2 tiles que não chega depois de `BOT_MAX_FAR_ATTACKS` golpes é ignorado por `BOT_IGNORE_TIME`.
-2. **Explorar.**
-   - Os alvos são os tiles da sala ainda não lidos e a fronteira.
-   - Um BFS em 8 direções, sem cortar quina, só por tiles descobertos e andáveis e desviando dos zumbis vistos, acha o caminho até o tile mais próximo que fica a até `BOT_GOAL_REACH` (2) de um alvo **e o enxerga** (sem parede no meio, `view_goal`).
-   - O caminho é refeito a cada tile e a cada análise. Andando, o bot segura a direção do próximo trecho, para emendar sem pausa.
-3. **Fim.** Sem alvos, o estado vira `sala_lida`: aparece "Sala lida — P portas · E elevador · K kits · Z zumbis à vista", contando o que a visão computacional achou na sala e nas paredes em volta. Daí em diante o bot só luta.
+
+   Com o zumbi a 2 tiles e uma porta à frente ou embaixo, ou o elevador logo acima, o bot não aperta Espaço, porque abriria a porta ou entraria no elevador. Zumbi a 2 tiles que não chega depois de `BOT_MAX_FAR_ATTACKS` golpes é ignorado por `BOT_IGNORE_TIME`.
+2. **Curar.** Vida ≤ `BOT_HEAL_HP` (4), com kit guardado e sem zumbi visto a até 5: H.
+3. **Elevador de saída.** A visão marca os dois elevadores. O que fica acima de onde o personagem nasceu é o de chegada; outro, com caminho, é a saída. O bot vai até a frente dele e aperta Espaço.
+4. **Ler o nó.** Os alvos são os tiles do nó ainda não lidos e a fronteira. Um BFS em 8 direções, sem cortar quina e desviando dos zumbis vistos, acha o caminho até o tile mais próximo que fica a até `BOT_GOAL_REACH` (2) de um alvo **e o enxerga** (`view_goal`). O caminho é refeito a cada tile e a cada análise. Sem alvos, aparece "Sala lida — P portas · E elevador · K kits · Z zumbis à vista".
+5. **Kits.** Vai até cada kit confirmado (visto em ≥ `BOT_KIT_CONFIRM` análises) do nó lido e aperta Espaço em cima; confere pelo contador de kits.
+6. **DFS pelas portas.** Escolhe a porta não resolvida mais perto colada no nó, vai até o tile em frente a ela, abre (Espaço só com ela fechada) e passa reto: a porta vai para a **pilha**. Porta cujo outro lado já foi lido não é atravessada. Sem porta nova, desempilha e **volta** por ela. Pilha vazia e sem porta pendente: usa as portas da tela que a visão não marcou (reserva) e, se nem assim, "Andar explorado".
 
 **Destravar.**
 - Sem sair do tile por `BOT_STUCK_TIME` (1,5 s), por exemplo por causa de um zumbi que a visão não viu, o próximo tile do caminho fica proibido por `BOT_STUCK_FORGET`.
-- Parado num objetivo sem conseguir ler o alvo, o bot desiste dos alvos ali perto.
-- Alvo sem caminho fica **inalcançável** e não segura o fim.
+- Parado num objetivo sem conseguir ler o alvo, o bot desiste dos alvos ali perto; alvo sem caminho fica **inalcançável**.
+- Porta sem caminho, que não abre ou em que travou fica de lado por `BOT_DOOR_COOLDOWN`. Kit que não vem e frente de elevador que não funciona são largados depois de poucas tentativas.
 
 Tudo isso vai para o log da gravação.
 
 **Na tela** (desenhado depois da análise, nunca entra nela):
-- contorno branco discreto nos tiles da sala ainda não lidos;
+- contorno branco discreto nos tiles do nó ainda não lidos;
 - pontos ciano no caminho e um quadrado no objetivo;
-- HUD com `BOT: explorando lidos/total`, `combate` ou `sala lida`.
+- X ciano nas portas já resolvidas e contorno forte na porta da travessia;
+- HUD com `BOT:` e o estado (`explorando lidos/total · salas n`, `abrindo porta`, `voltando (n)`, `pegando kit`, `indo ao elevador`...).
 
-O bot zera o estado num andar novo, e espera durante a chegada do elevador e no game over.
+O bot zera o estado num andar novo, e espera durante a chegada e a saída do elevador e no game over.
 
-Em 23 seeds testadas (0 a 13, 21, 34, 42, 55, 89, 144, 233, 377 e "hospital"), o bot leu a sala inicial inteira (todo tile de chão do retângulo da sala) em 1 a 33 s de jogo, abatendo até 8 zumbis. Em só uma delas (seed 2) levou um golpe.
+Em 10 seeds medidas com `tools/bot_eval.py` (0 a 5, 7, 9, 42 e "hospital"), o bot achou e pegou o elevador de saída em **todas**, em 39 a 141 s de jogo, visitando de 4 a 12 salas, pegando de 1 a 4 kits e sem levar nenhum golpe.
 
 ## Gravação da tela — F9 (`recorder.py`, `main.py`)
 

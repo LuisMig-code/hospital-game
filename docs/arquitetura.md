@@ -22,7 +22,7 @@
 | `items.py` | Kit médico no chão: spawn por sala (40%), flutuar e desenho | `MedKit`, `spawn_medkits` |
 | `sprites.py` | Recorta os sprite sheets do personagem (andando, atacando, levando dano, pegando e usando o kit), do kit médico e do zumbi | `load_animations`, `load_attack_animations`, `load_damage_animations`, `load_kit_animations`, `load_medkit_item`, `load_zombie_animations`, `load_zombie_kind_animations` |
 | `cv_detector.py` | Visão computacional (C): atributos HOG + cor de cada tile do quadro desenhado e um classificador linear por classe (zumbi, porta, elevador, kit) que diz onde está cada uma (só pixels, nada do estado do jogo) | `TileDetector`, `features`, `tiles_in_view`, `window_rect`, `surface_rgb` |
-| `bot.py` | Bot (B): sala como o jogador a conhece, caminho (BFS 8 direções), golpe por direção e o `RoomBot`, que devolve as teclas do quadro (combate primeiro, depois explorar até a sala estar lida). Só vê zumbis/portas/elevadores/kits pela visão computacional | `RoomBot`, `BotInput`, `room_region`, `frontier`, `find_path`, `view_goal`, `attack_direction` |
+| `bot.py` | Bot (B): sala como o jogador a conhece (nó do grafo), caminho (BFS 8 direções), golpe por direção, travessia de portas, elevadores e o `RoomBot`, que devolve as teclas do quadro (combate, cura, elevador de saída, ler o nó, kits e busca em profundidade pelas portas). Só vê zumbis/portas/elevadores/kits pela visão computacional | `RoomBot`, `BotInput`, `room_region`, `frontier`, `find_path`, `view_goal`, `attack_direction`, `door_crossings`, `elevator_groups` |
 | `recorder.py` | Gravação (F9): quadros da tela para um `.mp4` (thread, OpenCV) e eventos para um `.jsonl` | `ScreenRecorder` |
 | `tileset.py` | Piso, paredes e portas novos (recorte) e montagem do mapa por tema | `Tileset`, `render_map`, `theme_at`, `load_floor_blocks`, `load_wall_pieces`, `load_door_pieces` |
 
@@ -82,7 +82,7 @@ O mundo é desenhado numa superfície do tamanho da área visível (`view_size()
 5. luz em volta do personagem (`Light.draw`) e névoa suave (`FogLayer.render`) — as duas só com a névoa ligada (V);
 6. números de dano flutuando (por cima da névoa, para ler bem);
 7. visão computacional ligada (C): os pixels do quadro (1 a 6, ainda **sem** marcas) vão para a análise numa thread (`update_cv`, junto com os tiles vistos e inteiros na imagem, que viram `cv_seen`), e os tiles marcados ganham a cor da classe (`draw_cv`). As marcas nunca entram na análise;
-8. bot ligado (B): tiles da sala ainda não lidos, caminho e objetivo (`draw_bot`), também depois da análise.
+8. bot ligado (B): tiles da sala ainda não lidos, portas resolvidas, porta da travessia, caminho e objetivo (`draw_bot`), também depois da análise.
 
 O mundo escalado vai para `world_screen` (subsurface da tela abaixo da tarja). O HUD (vida, estamina, kits, mensagens temporárias, andar, abatidos, seed, tile, zoom) é desenhado direto na tela, numa **tarja preta no topo** que não cobre o mapa, com sombra no texto; os controles ficam num painel semitransparente no rodapé. Não muda de tamanho com o zoom.
 

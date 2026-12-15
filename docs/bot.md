@@ -1,27 +1,38 @@
 # Bot que joga sozinho — algoritmo completo
 
-Este documento explica **como o bot pensa**: de onde vem cada informação, como ele decide a sala, o que conta como "lido", como escolhe para onde andar, quando luta, como sai de situações travadas e como tudo fica gravado. O resumo para quem só quer usar está em [sistemas.md](sistemas.md#bot-leitura-da-sala--tecla-b-botpy-mainpy). As constantes estão em [configuracao.md](configuracao.md#bot-tecla-b).
+Este documento explica **como o bot pensa**:
+- de onde vem cada informação;
+- como ele decide o que é uma sala e o que conta como "lido";
+- como escolhe para onde andar e quando luta;
+- como percorre o andar inteiro (**busca em profundidade pelas portas**);
+- quando pega kits, quando se cura e como vai ao elevador;
+- como sai de situações travadas e como tudo fica gravado.
 
-Etapa atual: **ler a sala inteira** onde o personagem está e parar. Ir para as outras salas é a próxima etapa.
+O resumo para quem só quer usar está em [sistemas.md](sistemas.md#bot-explorar-o-andar--tecla-b-botpy-mainpy). As constantes estão em [configuracao.md](configuracao.md#bot-tecla-b).
+
+Etapa atual: **jogar o andar**. O bot lê cada sala, pega os kits, atravessa as portas em profundidade, voltando quando um caminho acaba, e entra no elevador de saída assim que a visão computacional o encontra. No andar novo, recomeça.
 
 ## Índice
 1. [Como usar](#como-usar)
 2. [O que o bot pode saber](#o-que-o-bot-pode-saber)
-3. [O laço de cada quadro](#o-laço-de-cada-quadro)
+3. [Prioridades de cada quadro](#prioridades-de-cada-quadro)
 4. [A sala como o bot a conhece](#1-a-sala-como-o-bot-a-conhece-room_region)
 5. [O que já foi lido](#2-o-que-já-foi-lido-covered)
 6. [Os alvos](#3-os-alvos)
 7. [Para onde andar](#4-para-onde-andar-find_path--view_goal)
 8. [Quando a sala está lida](#5-quando-a-sala-está-lida)
-9. [Combate](#combate-sempre-primeiro)
-10. [Destravar](#destravar)
-11. [Estados](#estados)
-12. [Como as teclas chegam ao jogo](#como-as-teclas-chegam-ao-jogo)
-13. [O que aparece na tela](#o-que-aparece-na-tela)
-14. [Gravação e log](#gravação-e-log)
-15. [Referência das funções](#referência-das-funções-botpy)
-16. [Testes e resultados](#testes-e-resultados)
-17. [Limitações e próximos passos](#limitações-e-próximos-passos)
+9. [Explorar o andar: DFS pelas portas](#explorar-o-andar-dfs-pelas-portas)
+10. [Kits médicos e cura](#kits-médicos-e-cura)
+11. [Elevador de saída](#elevador-de-saída)
+12. [Combate](#combate-sempre-primeiro)
+13. [Destravar](#destravar)
+14. [Estados](#estados)
+15. [Como as teclas chegam ao jogo](#como-as-teclas-chegam-ao-jogo)
+16. [O que aparece na tela](#o-que-aparece-na-tela)
+17. [Gravação e log](#gravação-e-log)
+18. [Referência das funções](#referência-das-funções-botpy)
+19. [Testes e resultados](#testes-e-resultados)
+20. [Limitações e próximos passos](#limitações-e-próximos-passos)
 
 ## Como usar
 
@@ -47,13 +58,13 @@ O bot joga **como uma pessoa olhando a tela**. A regra é:
 | Zumbis, portas, elevadores, kits | **só** da visão computacional: `game.cv_found` (tiles que o detector marcou nos pixels) | é o que a imagem mostra; o bot erra quando o detector erra |
 | Paredes, piso, móveis, portas (para o caminho) | do mapa (`game.dungeon`), mas **só nos tiles já descobertos** (`game.vision.explored`) | é o que já apareceu na tela; tile preto é desconhecido |
 | O que foi "lido" | `game.cv_seen` (tiles visíveis **e** inteiros na imagem de cada análise) | ver abaixo |
-| O personagem | `tile`, `target` (tile de destino no meio do passo), `facing`, `hp`, `busy`, `dead` | o jogador sabe onde está e para onde olha |
+| O personagem | `tile`, `target` (tile de destino no meio do passo), `facing`, `hp`, `medkits` (kits guardados), `busy`, `dead` | o jogador sabe onde está, para onde olha e vê a vida e os kits no HUD |
 
-O bot **nunca** lê `game.horde` (os zumbis de verdade) nem `game.medkits`. As portas do mapa só servem para o caminho e para limitar a sala; o **número de portas** do resumo vem da visão computacional.
+O bot **nunca** lê `game.horde` (os zumbis de verdade) nem `game.medkits` (os kits no chão). As portas do mapa servem para o caminho, para limitar a sala e para **confirmar** uma porta que a visão computacional achou: a porta só vira aresta do grafo se o tile visto é porta no mapa (filtra falso positivo). Se a busca acabar sem achar a saída, o bot passa a usar também as portas que apareceram na tela e a visão não marcou (reserva).
 
-## O laço de cada quadro
+## Prioridades de cada quadro
 
-`Game.frame` chama `RoomBot.update(game, dt)` antes da lógica do jogo. O bot devolve as teclas daquele quadro.
+`Game.frame` chama `RoomBot.update(game, dt)` antes da lógica do jogo. O bot devolve as teclas daquele quadro, escolhendo a **primeira** coisa a fazer nesta ordem:
 
 ```mermaid
 flowchart TD
@@ -61,16 +72,21 @@ flowchart TD
     B -- sim --> R[reset]
     B -- não --> C
     R --> C{phase == play<br/>e vivo?}
-    C -- não --> W[esperando<br/>nenhuma tecla]
+    C -- não --> W[esperando]
     C -- sim --> D[junta análise nova<br/>covered ∪= cv_seen]
-    D --> E{personagem<br/>ocupado?}
+    D --> E{ocupado?}
     E -- sim --> N[nenhuma tecla]
-    E -- não --> F{zumbi visto<br/>a ≤ 2 tiles?}
-    F -- sim --> G[combate:<br/>vira e aperta Espaço]
-    F -- não --> H[região, fronteira, alvos]
-    H --> I{sobrou alvo?}
-    I -- não --> J[sala_lida]
-    I -- sim --> K[caminho até ver o alvo<br/>segura a tecla do passo]
+    E -- não --> F{zumbi visto a ≤ 2?<br/>indo ao elevador: ≤ 1}
+    F -- sim --> G[combate]
+    F -- não --> H{vida ≤ 4, kit guardado,<br/>nenhum zumbi a ≤ 5?}
+    H -- sim --> HE[H: usa o kit]
+    H -- não --> I{elevador de saída<br/>visto e com caminho?}
+    I -- sim --> IE[vai até a frente<br/>e aperta Espaço]
+    I -- não --> J{nó atual lido?}
+    J -- não --> JE[anda até ver os alvos]
+    J -- sim --> K{kit confirmado<br/>no nó?}
+    K -- sim --> KE[vai até o kit<br/>e aperta Espaço]
+    K -- não --> L[DFS: porta nova,<br/>voltar ou fim]
 ```
 
 Detalhes do começo do laço:
@@ -178,16 +194,116 @@ Quando a lista de alvos fica **vazia**:
 - todo tile da região foi lido (ou foi declarado inalcançável);
 - não há fronteira: a sala apareceu inteira.
 
-O estado vira `sala_lida`, e o bot mostra uma vez por sala:
+O nó entra em `read_tiles` (os nós já visitados), `rooms_read` sobe 1 e o bot mostra uma vez por nó (evento `sala_lida`):
 
 > Sala lida — P portas · E elevador · K kits · Z zumbis à vista
 
 `summary()` conta o que a visão computacional achou:
-- **portas** e **elevadores**: tiles achados a até 2 tiles da região (eles ficam nas paredes), agrupados em vizinhos (`_groups`), porque cada um ocupa 2 tiles;
-- **kits**: tiles de kit dentro da região;
+- **portas** e **elevadores**: tiles achados a até 2 tiles da região (eles ficam nas paredes), agrupados em vizinhos (`tile_groups`), porque cada um ocupa 2 tiles;
+- **kits**: kits confirmados (ver [Kits](#kits-médicos-e-cura)) dentro da região;
 - **zumbis**: zumbis da última análise dentro da região.
 
-A sala é identificada pelo menor tile da região (`min(region)`), então a mensagem não se repete. Depois disso, o bot fica parado e **só luta**.
+O nó é identificado pelo menor tile da região (`min(region)`), então a mensagem não se repete. Daí o bot pega os kits do nó e segue para a busca em profundidade.
+
+## Explorar o andar: DFS pelas portas
+
+### O andar é um grafo
+
+```
+   ┌─────────┐   p1   ┌────────────────┐   p2   ┌───────┐
+   │ sala A  ├───D────┤ corredor 1     ├───D────┤ sala B│
+   │ (início)│        └──────┬─────────┘        └───────┘
+   └─────────┘               D p3
+                        ┌────┴────┐   p4   ┌──────────────┐
+                        │ sala C  ├───D────┤ sala D (saída)│
+                        └─────────┘        └──────────────┘
+```
+
+- **Nó**: uma região de `room_region`, ou seja, chão ligado sem passar por porta. Pode ser uma sala, um corredor, ou uma sala e um corredor juntos quando o corredor entra por uma abertura sem porta. Os corredores também são lidos inteiros, para o bot ver todas as portas que dão neles.
+- **Aresta**: uma porta (2 tiles na linha da parede). O bot só conhece as portas que a visão computacional marcou (`found["porta"]`) e que o mapa confirma (`dungeon.door_at`).
+- **Visitado**: o nó já foi lido inteiro, ou seja, os tiles dele estão em `read_tiles`.
+
+### O algoritmo
+
+É uma busca em profundidade (DFS) com uma **pilha** das portas atravessadas:
+
+```
+ao terminar de ler o nó atual (e pegar os kits dele):
+    portas = portas da visão, coladas no nó, ainda não resolvidas
+    se há alguma:
+        escolhe a de caminho mais curto e atravessa      → empilha a porta
+    senão, se a pilha não está vazia:
+        desempilha a porta do topo e volta por ela       (backtracking)
+    senão:
+        procura porta não resolvida colada em qualquer nó já lido
+        se não há: liga a reserva (portas da tela que a visão não marcou)
+        se nem assim: andar_explorado (para)
+```
+
+Uma porta fica **resolvida** (`tried`, guardada pelo menor tile dela) quando:
+- foi atravessada;
+- o outro lado já é um nó visitado. Isso é uma aresta para trás, e a DFS não entra de novo. Isso é visto antes de escolher a porta, se o tile depois dela já foi lido, ou logo depois de abrir, quando o outro lado aparece.
+
+Uma porta sem caminho, que não abre depois de `BOT_DOOR_TRIES` Espaços ou em que o bot travou fica **de lado** por `BOT_DOOR_COOLDOWN` (8 s) e pode ser tentada de novo depois.
+
+### Atravessar uma porta
+
+`door_crossings(dungeon, região, tile_da_porta)` dá os jeitos de atravessar: **A**, o tile da região colado na porta (4 direções), e a direção de A para a porta. O lado de lá é `beyond_door(dungeon, A, direção)`, o primeiro tile depois da porta. Ele pula portas coladas: duas salas com as paredes encostadas podem ter duas portas seguidas.
+
+```
+  sala lida      porta    outro nó
+  . . . A   →    D D   →   B . . .
+```
+
+1. **Ir até A**: caminho pelo BFS de sempre (`_go`).
+2. **Em A, parado**: se a porta à frente está **fechada**, vira para ela (parado, apertar a direção só vira) e aperta **Espaço**, que abre. Uma porta **aberta** nunca recebe Espaço, porque isso a fecharia.
+3. Com a porta aberta, se o lado de lá já é um nó visitado, a porta fica resolvida e o bot não atravessa.
+4. **Passar reto**: segura a tecla da direção. A tecla segurada emenda os passos. Se houver outra porta fechada logo depois, o bot para, vira e abre essa também.
+5. **Chegou**: o personagem está fora da região de A e fora de qualquer porta. A porta vai para `tried` e para a **pilha** (evento `atravessou`), e o bot começa a ler o nó novo.
+
+### Voltar (backtracking)
+
+Sem porta nova no nó, o bot desempilha a porta do topo (evento `voltando`) e anda até o A dela pelo BFS, passando pela porta que já está aberta. Ao pisar em qualquer tile da região de onde veio, a volta termina (evento `voltou`) e a DFS continua dali: o nó já está lido, então ele vai direto para a próxima porta dele.
+
+O HUD mostra `voltando (n)`, com `n` = profundidade da pilha.
+
+### Fim sem saída
+
+Com a pilha vazia e sem porta pendente em nenhum nó lido, o bot liga a **reserva** uma vez (evento `reserva`): as portas que apareceram na tela e a visão não marcou passam a valer. Se nem assim há porta, o estado vira `andar_explorado` e aparece "Andar explorado — N salas, saída não achada".
+
+## Kits médicos e cura
+
+### Confirmar o kit
+
+A visão computacional às vezes marca um kit onde não há (falso positivo, por um quadro). Por isso o bot conta, para cada tile que já foi marcado como kit e a cada análise:
+- **visto**: a análise marcou o kit ali;
+- **não visto**: o tile estava à vista (`cv_seen`), não estava embaixo do personagem, e a análise não marcou kit.
+
+Um kit é **confirmado** (`kits_confirmed()`) com pelo menos `BOT_KIT_CONFIRM` (2) análises vendo e mais vezes visto que não visto.
+
+### Pegar
+
+Depois de ler o nó inteiro, o bot vai até cada kit confirmado dentro dele, **para em cima** e aperta **Espaço**. O `Game.action` pega o kit que está embaixo ou colado. No quadro seguinte, o bot confere se `player.medkits` subiu:
+- subiu: kit **pego** (evento `kit`, `pego`);
+- não subiu: tenta de novo. Depois de `BOT_PICKUP_TRIES` (2), **desiste** do kit;
+- sem caminho até ele: desiste (`sem_caminho`).
+
+### Curar
+
+Com vida ≤ `BOT_HEAL_HP` (4), pelo menos um kit guardado, vida abaixo do máximo e **nenhum zumbi visto a até `ZOMBIE_CHASE_RADIUS` (5)**, o bot aperta **H** (evento `cura`). A cura leva ~0,7 s e um golpe no meio a cancela sem gastar o kit, por isso só com a área limpa. Com um zumbi por perto, o combate vem antes.
+
+## Elevador de saída
+
+A visão computacional marca os dois elevadores, o de chegada e o de saída, sem saber qual é qual. O bot separa os dois sozinho (`elevator_groups`):
+- ao começar o andar, guarda o tile onde o personagem saiu do elevador (`start`). A parede logo acima, `start` e o tile à direita dele, é o elevador de **chegada**;
+- os tiles de elevador da visão viram grupos. O grupo que encosta na chegada é ignorado; os outros são candidatos à **saída** (evento `elevador`, `visto`).
+
+As **frentes** (`elevator_fronts`) são o chão descoberto e andável logo abaixo de cada tile do elevador. Quando há frente com caminho:
+- ir até ela passa na frente de ler salas, pegar kits e da DFS (estado `elevador`);
+- no caminho, o bot só luta com zumbi **colado** (`BOT_ELEVATOR_ENGAGE` = 1). Os que estão a 2 tiles ficam para trás;
+- na frente, parado, aperta **Espaço**. A ordem do `Game.action` é: zumbi colado → ataca; senão, na frente da saída → entra. Entrando, a fase vira `exit`, o bot espera, e no andar novo começa do zero.
+
+Se o Espaço não fez entrar (a visão errou o tile em um), a frente conta uma tentativa. Com `BOT_EXIT_TRIES` (2), ela é descartada e o bot tenta outra. Elevador à vista mas sem caminho conhecido não atrapalha: o bot segue a DFS até o caminho aparecer.
 
 ## Combate: sempre primeiro
 
@@ -215,17 +331,20 @@ Zumbi a 2 tiles que não se aproxima (preso atrás de um móvel, por exemplo) le
 
 ## Destravar
 
-Três situações podem prender o bot, e cada uma tem uma saída:
+Cada situação que pode prender o bot tem uma saída:
 
 | Situação | Como percebe | O que faz | Evento |
 |---|---|---|---|
 | Algo invisível no caminho (zumbi que a visão não viu, colisão) | `BOT_STUCK_TIME` (1,5 s) no mesmo tile, com caminho | o próximo tile do caminho fica proibido (`stuck`) por `BOT_STUCK_FORGET` (3 s) e o caminho é refeito | `travado` |
 | Chegou ao objetivo mas o alvo não é lido | `at_goal`, parado no tile de onde planejou, por `BOT_STUCK_TIME` | os alvos a até `BOT_GOAL_REACH + 1` dali (ou todos, se nenhum) viram inalcançáveis | `inalcancavel` |
 | Nenhum caminho até os alvos | `find_path` devolve `None` mesmo sem desviar de zumbis | todos os alvos atuais viram inalcançáveis | `inalcancavel` |
+| Porta sem caminho, que não abre ou parado no meio da travessia | `find_path` sem caminho; `BOT_DOOR_TRIES` Espaços; `2 × BOT_STUCK_TIME` parado | a porta fica de lado por `BOT_DOOR_COOLDOWN` (8 s) | `porta` (`sem_caminho`, `nao_abriu`, `travado`) |
+| Kit que não vem | `player.medkits` não subiu depois do Espaço | depois de `BOT_PICKUP_TRIES`, desiste do kit | `kit` (`desistiu`) |
+| Frente do elevador que não funciona | a fase não virou `exit` depois do Espaço | depois de `BOT_EXIT_TRIES`, descarta a frente | `elevador` (`frente_ruim`) |
 
 Inalcançáveis **saem dos alvos**, então não seguram o fim da sala. O resumo `sala_lida` informa quantos foram.
 
-O relógio do "parado" (`base`, `base_since`) recomeça a cada tile novo e é zerado no combate, para que o tempo lutando não conte como travado (antes disso, o bot desistia da sala logo depois de lutar).
+O relógio do "parado" (`base`, `base_since`) recomeça a cada tile novo e é zerado no combate e enquanto o personagem está ocupado (golpe, kit), para que esse tempo não conte como travado. Antes disso, o bot desistia da sala logo depois de lutar.
 
 ## Estados
 
@@ -233,23 +352,35 @@ O relógio do "parado" (`base`, `base_since`) recomeça a cada tile novo e é ze
 stateDiagram-v2
     [*] --> esperando
     esperando --> explorando: phase play e vivo
-    explorando --> combate: zumbi a ≤ 2
-    combate --> explorando: sem ameaça
-    explorando --> sala_lida: sem alvos
-    sala_lida --> combate: zumbi a ≤ 2
-    combate --> sala_lida: sem ameaça e sem alvos
-    explorando --> esperando: chegada, morte
-    sala_lida --> esperando: andar novo (reset)
+    explorando --> coletando: nó lido, kit confirmado
+    explorando --> porta: nó lido, porta nova
+    coletando --> porta: kits pegos
+    porta --> explorando: atravessou (nó novo)
+    explorando --> voltando: nó lido, sem porta nova
+    voltando --> porta: voltou, porta nova
+    voltando --> voltando: voltou, nó sem porta nova
+    voltando --> andar_explorado: pilha vazia, sem porta
+    explorando --> elevador: saída vista
+    porta --> elevador: saída vista
+    voltando --> elevador: saída vista
+    elevador --> esperando: entrou (andar novo)
 ```
+
+`combate` e `usando kit` podem interromper qualquer estado e, ao acabarem, o bot volta ao que estava fazendo: a travessia e a volta em curso ficam guardadas.
 
 | Estado | HUD | O bot |
 |---|---|---|
-| `esperando` | `BOT: esperando` | não aperta nada |
+| `esperando` | `BOT: esperando` | não aperta nada (chegada, saída, morte) |
 | `combate` | `BOT: combate` | vira e ataca |
-| `explorando` | `BOT: explorando lidos/total` | anda até ver os alvos |
-| `sala_lida` | `BOT: sala lida` | parado; só luta |
+| `curando` | `BOT: usando kit` | aperta H |
+| `elevador` | `BOT: indo ao elevador` | anda até a frente da saída e aperta Espaço |
+| `explorando` | `BOT: explorando lidos/total · salas n` | anda até ver os alvos do nó |
+| `coletando` | `BOT: pegando kit` | anda até o kit e aperta Espaço |
+| `porta` | `BOT: abrindo porta` | vai até A, abre e atravessa |
+| `voltando` | `BOT: voltando (n)` | volta pela porta do topo da pilha |
+| `andar_explorado` | `BOT: andar explorado` | parado; só luta |
 
-`lidos/total` vem de `progress()`: `|região ∩ covered|` / `|região ∪ alvos|`. O total inclui a fronteira, então cresce enquanto a sala aparece.
+`lidos/total` vem de `progress()`: `|região ∩ covered|` / `|região ∪ alvos|`. O total inclui a fronteira, então cresce enquanto a sala aparece. `salas n` é `rooms_read`, os nós lidos no andar.
 
 ## Como as teclas chegam ao jogo
 
@@ -263,13 +394,15 @@ Game.frame ───────────┤ keys  → Game.step(dt, keys)   
 
 - `Keys` é um `dict` que devolve `False` para tecla ausente, igual ao `get_pressed()`.
 - O bot passa pelas **mesmas regras** do jogador: virar antes de andar, não cortar quina, estamina, a ordem do Espaço. Ele não move o personagem direto.
-- O bot nunca aperta Shift (não corre) nem H (`heal` fica para a próxima etapa).
+- O bot nunca aperta Shift (não corre). H só com a vida baixa (ver [Curar](#curar)).
 
 ## O que aparece na tela
 
 Desenhado por `Game.draw_bot` **depois** da análise da visão computacional, então nunca entra nela:
 - contorno branco discreto (`BOT_TODO_COLOR`) nos tiles da região **ainda não lidos**;
 - pontos ciano (`BOT_PATH_COLOR`) no caminho e um quadrado no objetivo;
+- um X ciano discreto nas portas já resolvidas pela DFS;
+- contorno ciano forte na porta da travessia ou da volta em curso;
 - HUD com o estado e o progresso, e `● REC` em vermelho quando grava.
 
 ## Gravação e log
@@ -304,12 +437,21 @@ Um objeto JSON por linha. Toda linha tem:
 | `bot` | B | `ligado` |
 | `reset` | bot zerado | `motivo` (`início`, `andar novo`) |
 | `analise` | cada análise nova da visão computacional | `n`, `tile`, `vida`, `zumbis` (tiles), `porta`/`elevador`/`kit` (acumulados), `lidos` |
-| `decisao` | o objetivo do caminho mudou | `tile`, `alvo`, `faltam` (alvos), `sala` (tamanho da região) |
+| `decisao` | o objetivo do caminho mudou | `tile`, `estado`, `alvo`, `faltam` (alvos), `sala` (tamanho da região) |
 | `ataque` | Espaço em combate | `tile`, `direcao`, `zumbi`, `dano_esperado`, `vida` |
 | `ignora_zumbi` | zumbi a 2 que não chega | `zumbi` |
 | `travado` | parado com caminho | `tile`, `evita` |
 | `inalcancavel` | desistiu de alvos | `tiles` |
-| `sala_lida` | fim da sala | `tiles`, `inalcancaveis`, `portas`, `elevadores`, `kits`, `zumbis` |
+| `sala_lida` | nó lido | `tiles`, `inalcancaveis`, `salas_lidas`, `portas`, `elevadores`, `kits`, `zumbis` |
+| `porta` | DFS escolheu, abriu ou largou uma porta | `resultado` (`escolhida`, `abrindo`, `ja_visitada`, `sem_caminho`, `nao_abriu`, `travado`), `porta` (menor tile), `lado`, `direcao` |
+| `atravessou` | chegou do outro lado | `porta`, `tile`, `pilha` (profundidade) |
+| `voltando` | desempilhou uma porta para voltar | `tile`, `porta`, `pilha` (ou `resultado: sem_caminho`) |
+| `voltou` | chegou ao nó de onde veio | `tile`, `pilha` |
+| `reserva` | pilha vazia sem porta: passa a usar as portas que a visão não marcou | `tile` |
+| `andar_explorado` | nada mais a explorar e sem saída | `salas_lidas`, `portas` |
+| `kit` | resultado de pegar um kit | `resultado` (`pego`, `desistiu`, `sem_caminho`), `tile` ou `tiles` |
+| `cura` | apertou H | `tile`, `vida`, `kits` |
+| `elevador` | saída vista ou tentada | `resultado` (`visto`, `tentativa`, `frente_ruim`), `tiles` ou `tile` |
 
 Exemplo (encurtado):
 
@@ -318,13 +460,19 @@ Exemplo (encurtado):
 {"t": 2.1, "quadro": 63, "evento": "analise", "n": 1, "tile": [3, 4], "vida": 10, "zumbis": [[6, 5]], "porta": 2, "elevador": 2, "kit": 0, "lidos": 41}
 {"t": 2.1, "quadro": 63, "evento": "decisao", "tile": [3, 4], "alvo": [5, 7], "faltam": 18, "sala": 54}
 {"t": 3.4, "quadro": 102, "evento": "ataque", "tile": [4, 5], "direcao": "right", "zumbi": [5, 5], "dano_esperado": 11, "vida": 10}
-{"t": 9.8, "quadro": 294, "evento": "sala_lida", "tiles": 60, "inalcancaveis": 0, "portas": 2, "elevadores": 1, "kits": 1, "zumbis": 0}
+{"t": 8.6, "quadro": 258, "evento": "sala_lida", "tiles": 180, "inalcancaveis": 0, "salas_lidas": 1, "portas": 3, "elevadores": 1, "kits": 1, "zumbis": 1}
+{"t": 11.3, "quadro": 339, "evento": "kit", "resultado": "pego", "tile": [12, 15]}
+{"t": 11.3, "quadro": 339, "evento": "porta", "resultado": "escolhida", "porta": [13, 9], "lado": [12, 10], "direcao": "right"}
+{"t": 12.5, "quadro": 375, "evento": "porta", "resultado": "abrindo", "porta": [13, 9], "tile": [12, 10]}
+{"t": 12.7, "quadro": 381, "evento": "atravessou", "porta": [13, 9], "tile": [14, 10], "pilha": 1}
+{"t": 49.6, "quadro": 1488, "evento": "elevador", "resultado": "visto", "tiles": [[62, 49], [63, 49]]}
+{"t": 50.3, "quadro": 1509, "evento": "elevador", "resultado": "tentativa", "tile": [63, 50]}
 ```
 
 Para depurar: ache no log o evento suspeito (um `travado`, um `inalcancavel`), pegue o `quadro` e abra o vídeo nesse ponto.
 
 ```powershell
-Get-Content gravacoes\*.jsonl | Select-String '"evento": "(travado|inalcancavel|sala_lida)"'
+Get-Content gravacoes\*.jsonl | Select-String '"evento": "(travado|inalcancavel|sala_lida|porta|voltando|elevador)"'
 ```
 
 ## Referência das funções (`bot.py`)
@@ -343,43 +491,77 @@ As funções de cima não dependem de janela (só das constantes de teclas do py
 | `sees(dungeon, a, b)` | → `bool` | linha de visão (regra do `fov`) |
 | `view_goal(dungeon, targets, reach)` | → função `goal(tile)` | perto de um alvo **e** vendo-o |
 | `ring(tiles, radius)` | → `set` | tiles e tudo a até `radius` (Chebyshev) |
-| `_groups(tiles)` | → `int` | quantos grupos de tiles vizinhos (8 direções) |
+| `tile_groups(tiles)` | → `list` de `frozenset` | grupos de tiles vizinhos (8 direções): uma porta, um elevador |
+| `door_crossings(dungeon, region, door_tile)` | → `[(A, direção)]` | de que tile da região atravessar a porta, e em que direção |
+| `beyond_door(dungeon, a, step)` | → tile | primeiro tile depois da(s) porta(s) |
+| `elevator_groups(tiles, arrival_wall)` | → `(chegada, saídas)` | separa o elevador de chegada dos de saída |
+| `elevator_fronts(group, dungeon, explored)` | → `set` | chão andável logo abaixo do elevador |
 | `RoomBot(log)` | | o bot; `log` recebe os eventos (no jogo, `recorder.log`) |
 | `RoomBot.update(game, dt)` | → `BotInput` | o laço de cada quadro |
 | `RoomBot.reset(reason)` | | zera o estado |
 | `RoomBot.summary()` | → `dict` | portas, elevadores, kits e zumbis da sala |
 | `RoomBot.progress()` | → `(lidos, total)` | para o HUD |
+| `RoomBot.label()` | → `str` | texto do estado no HUD |
+| `RoomBot.kits_confirmed()` | → `set` | kits vistos em análises suficientes |
+| `RoomBot._go(game, here, goal, key, new)` | → `BotInput` / `None` (chegou) / `NOPATH` | anda até um objetivo; usado por ler, kits, portas, volta e elevador |
+| `RoomBot._dfs`, `_choose_door`, `_cross`, `_go_back` | → `BotInput` | busca em profundidade: escolher, atravessar e voltar |
 
 Estado interno do `RoomBot` (útil ao depurar):
 
 | Campo | O que guarda |
 |---|---|
-| `state` | `esperando`, `combate`, `explorando`, `sala_lida` |
+| `state` | `esperando`, `combate`, `curando`, `elevador`, `explorando`, `coletando`, `porta`, `voltando`, `andar_explorado` |
+| `start`, `arrival_wall` | onde o personagem saiu do elevador; a parede do elevador de chegada |
 | `covered` | tiles já lidos pela visão computacional |
 | `cv_count` | última análise já contada |
 | `zombies` | zumbis da última análise |
 | `found` | portas, elevadores e kits acumulados |
 | `region`, `targets` | sala atual e alvos que faltam |
 | `path`, `goal` | caminho e objetivo |
-| `_planned_from`, `at_goal` | de onde o caminho foi calculado; se já está num objetivo |
+| `_go_key`, `_planned_from` | para onde o caminho leva (`ler`, `kit`, `elevador`, `("porta", p)`, `("volta", p)`); de onde foi calculado |
 | `unreachable` | alvos abandonados |
 | `stuck` | tile → até quando evitar |
 | `base`, `base_since` | tile atual e desde quando está nele |
 | `attacks`, `ignore` | golpes em zumbi longe; zumbi → até quando ignorar |
-| `done_regions` | salas já anunciadas como lidas |
+| `done_regions`, `rooms_read` | nós já anunciados como lidos; quantos |
+| `read_tiles` | união dos nós lidos (nó visitado) |
+| `stack` | pilha da DFS: uma porta por travessia (`A`, `dir`, `key`, `parent`) |
+| `tried`, `door_cool` | portas resolvidas; portas de lado até um instante |
+| `crossing`, `back` | travessia em curso; volta em curso |
+| `map_doors` | reserva ligada (portas da tela que a visão não marcou) |
+| `kit_seen`, `kits_done`, `kit_tries` | contagem visto/não visto por kit; kits pegos ou largados; tentativas |
+| `exit_seen`, `exit_bad`, `exit_tries`, `exit_target` | saídas já vistas; frentes descartadas; tentativas; indo ao elevador |
 
 ## Testes e resultados
 
 `tests/test_bot.py` e `tests/test_recorder.py` (detalhes em [testes.md](testes.md)):
 - região, fronteira, caminho (quina, móveis, zumbis, porta fechada, linha de visão) e direção do golpe, em mapas pequenos desenhados com texto;
 - o bot com uma visão computacional falsa: vira e ataca; zumbi a 3 não impede explorar; sala vista inteira dá `sala_lida`; espera fora do jogo;
-- no jogo de verdade (seed 42, sem janela, análise síncrona com `cv_sync`): lê a sala inicial inteira em até 60 s de jogo, sem morrer.
+- o grafo (travessia das portas, elevadores) e a DFS com uma visão computacional falsa: abre e atravessa, não atravessa para nó visitado, volta pela pilha, termina sem saída; kits confirmados, elevador com prioridade, cura;
+- no jogo de verdade (seed 42, sem janela, análise síncrona com `cv_sync`): lê a sala inicial inteira antes de sair, atravessa portas e entra no elevador de saída em até 120 s de jogo, sem morrer.
 
-Rodado à mão em 23 seeds (0 a 13, 21, 34, 42, 55, 89, 144, 233, 377 e "hospital"): todas chegaram a `sala_lida` com **todo** tile de chão do retângulo da sala lido, em 1 a 33 s de jogo, abatendo até 8 zumbis. Só na seed 2 o personagem levou um golpe.
+`tools/bot_eval.py` em 10 seeds (0 a 5, 7, 9, 42 e "hospital"):
+
+| seed | tempo de jogo | salas visitadas | kits pegos | golpes |
+|---|---|---|---|---|
+| 0 | 107 s | 7/8 | 3 | 0 |
+| 1 | 110 s | 9/12 | 2 | 0 |
+| 2 | 96 s | 8/11 | 2 | 0 |
+| 3 | 58 s | 7/12 | 2 | 0 |
+| 4 | 50 s | 5/9 | 1 | 0 |
+| 5 | 141 s | 12/12 | 4 | 0 |
+| 7 | 113 s | 10/11 | 3 | 0 |
+| 9 | 78 s | 7/10 | 2 | 0 |
+| 42 | 39 s | 4/9 | 1 | 0 |
+| hospital | 109 s | 9/12 | 2 | 0 |
+
+Todas pegaram o elevador de saída. Antes do filtro de kits, a seed 42 levava 50 s, porque o bot perdia tempo indo atrás de kits falsos.
 
 ## Limitações e próximos passos
 
 - **Depende da visão computacional.** Zumbi que o detector não vê não é atacado (pode travar o caminho, e aí entra o `travado`); kit escurecido pela névoa às vezes não aparece no resumo.
-- **Não se cura** (H) e **não corre** (Shift).
-- **Para na sala.** Depois de `sala_lida`, fica parado. Próxima etapa: escolher uma porta, sair, ler a próxima sala e, por fim, achar o elevador de saída.
+- **Não corre** (Shift) e só cura com a área limpa.
+- **Lê tudo antes de sair.** Cada nó é lido inteiro antes da próxima porta, mesmo os corredores; é o que garante achar todas as portas, mas custa tempo. Uma melhoria possível: preferir portas na direção ainda não explorada do andar.
+- **DFS, não o caminho mais curto.** Ao voltar, o bot refaz o caminho pela pilha. Com o grafo inteiro conhecido, uma busca em largura entre nós poderia encurtar as voltas.
+- **Elevador só pela visão.** Se a visão não marca o elevador de saída (névoa, ângulo), o bot passa por ele e continua a DFS; ele só entra quando a visão o vê.
 - **Porta como limite.** Uma porta aberta continua sendo limite da sala (a região não atravessa `door_at`), o que é o desejado.

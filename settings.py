@@ -201,6 +201,13 @@ BOT_STUCK_TIME = 1.5            # segundos sem sair do tile: evita o próximo ti
 BOT_STUCK_FORGET = 3.0          # por quantos segundos evita esse tile
 BOT_MAX_FAR_ATTACKS = 3         # golpes seguidos num zumbi a 2 tiles que não chega: passa a ignorá-lo
 BOT_IGNORE_TIME = 3.0           # por quantos segundos
+BOT_ELEVATOR_ENGAGE = 1         # indo ao elevador de saída: só luta com zumbi colado
+BOT_HEAL_HP = 4                 # vida <= isso, com kit guardado e sem zumbi perto: usa o kit (H)
+BOT_PICKUP_TRIES = 2            # Espaços num kit que não vem: desiste dele
+BOT_KIT_CONFIRM = 2             # análises que precisam ver o kit para ele contar (falso positivo da visão)
+BOT_EXIT_TRIES = 2              # Espaços numa frente de elevador que não entra: tenta outra
+BOT_DOOR_TRIES = 3              # Espaços numa porta que não abre: deixa para depois
+BOT_DOOR_COOLDOWN = 8.0         # segundos que uma porta sem caminho (ou travada) fica de lado
 BOT_PATH_COLOR = (80, 220, 230)    # caminho planejado (ciano)
 BOT_TODO_COLOR = (255, 255, 255)   # contorno dos tiles da sala ainda não lidos
 

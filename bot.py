@@ -1,17 +1,26 @@
-"""Bot que joga sozinho. Primeira etapa: **ler a sala inteira**.
+"""Bot que joga sozinho: explora o andar sala por sala e entra no elevador.
 
-O bot anda pela sala onde está até que todo tile de chão dela tenha estado
-visível durante uma análise da visão computacional (tecla C). Antes de
-explorar, ataca qualquer zumbi que a visão computacional veja a até
-BOT_ENGAGE_RADIUS tiles.
+O andar é um **grafo**: cada nó é uma região de chão separada das outras por
+portas (uma sala, um corredor, ou os dois juntos quando há uma abertura sem
+porta) e cada porta é uma aresta. O bot faz uma **busca em profundidade**:
+- lê o nó onde está: anda até que todo tile dele tenha estado visível durante
+  uma análise da visão computacional (tecla C);
+- pega os kits médicos que a visão achou nele;
+- abre a porta mais perto que ainda não tentou e atravessa (empilha a porta);
+- sem porta nova, volta pela porta do topo da pilha (backtracking).
+Se a visão computacional acha o **elevador de saída**, ir até ele e entrar
+passa na frente de tudo (menos de lutar com zumbi colado). Antes de tudo,
+ataca os zumbis que a visão vê a até BOT_ENGAGE_RADIUS tiles; com a vida
+baixa e um kit guardado, usa o kit (H).
 
 De onde vem a informação (como um jogador olhando a tela):
 - zumbis, portas, elevadores e kits: **só** da visão computacional
-  (`game.cv_found`, os tiles que o detector marcou nos pixels do quadro);
+  (`game.cv_found`, os tiles que o detector marcou nos pixels do quadro).
+  Uma porta da visão só vira aresta se o tile visto é mesmo porta no mapa;
 - paredes, piso, móveis e portas (para achar o caminho): do mapa, mas só
   nos tiles já descobertos (`game.vision.explored`), que são os que
   aparecem na tela;
-- o próprio personagem: tile, direção, vida e se está ocupado.
+- o próprio personagem: tile, direção, vida, kits guardados e se está ocupado.
 O bot nunca lê a horda (`game.horde`) nem os kits (`game.medkits`).
 
 Ele "aperta teclas": `RoomBot.update` devolve um `BotInput` com as teclas
@@ -19,7 +28,7 @@ de movimento seguradas neste quadro e se o Espaço/H foram apertados; o
 `Game` usa isso no lugar do teclado.
 
 As funções do começo do arquivo não usam pygame (só as constantes das
-teclas) e são testadas sem janela.
+teclas) e são testadas sem janela. O algoritmo completo está em docs/bot.md.
 """
 from collections import deque
 from dataclasses import dataclass, field
@@ -37,8 +46,18 @@ N8 = ((1, 0), (-1, 0), (0, -1), (0, 1), (1, -1), (1, 1), (-1, 1), (-1, -1))
 STEP_KEYS = {1: pygame.K_d, -1: pygame.K_a}       # x
 STEP_KEYS_Y = {1: pygame.K_s, -1: pygame.K_w}     # y
 FACING_KEY = {"right": pygame.K_d, "left": pygame.K_a, "up": pygame.K_w, "down": pygame.K_s}
+DIR_NAME = {v: k for k, v in DIRS.items()}        # (dx, dy) -> "right"...
 
-ESPERANDO, COMBATE, EXPLORANDO, SALA_LIDA = "esperando", "combate", "explorando", "sala_lida"
+ESPERANDO, COMBATE, CURANDO = "esperando", "combate", "curando"
+ELEVADOR, EXPLORANDO, COLETANDO = "elevador", "explorando", "coletando"
+PORTA, VOLTANDO, ANDAR_EXPLORADO = "porta", "voltando", "andar_explorado"
+SALA_LIDA = "sala_lida"                           # evento do log (o estado segue para a DFS)
+
+LABELS = {ESPERANDO: "esperando", COMBATE: "combate", CURANDO: "usando kit",
+          ELEVADOR: "indo ao elevador", COLETANDO: "pegando kit", PORTA: "abrindo porta",
+          VOLTANDO: "voltando", ANDAR_EXPLORADO: "andar explorado"}
+
+NOPATH = object()                                 # _go: não há caminho
 
 
 # ------------------------------------------------------------------ teclas
@@ -171,10 +190,76 @@ def ring(tiles, radius):
     return out
 
 
+def tile_groups(tiles):
+    """Grupos de tiles vizinhos (8 direções), cada um um frozenset: portas e
+    elevadores ocupam 2 tiles cada. Ordem estável (pelo menor tile)."""
+    left, groups = set(tiles), []
+    while left:
+        first = min(left)
+        left.remove(first)
+        group, todo = {first}, [first]
+        while todo:
+            x, y = todo.pop()
+            for dx, dy in N8:
+                t = (x + dx, y + dy)
+                if t in left:
+                    left.remove(t)
+                    group.add(t)
+                    todo.append(t)
+        groups.append(frozenset(group))
+    return groups
+
+
+def door_crossings(dungeon, region, door_tile):
+    """Como atravessar a porta em `door_tile` saindo de `region`: lista de
+    (A, direção), com A o tile da região colado na porta (4 direções) e a
+    direção de A para a porta. Vazia se o tile não é porta no mapa."""
+    if door_tile not in dungeon.door_at:
+        return []
+    out = []
+    for dx, dy in N4:
+        a = (door_tile[0] - dx, door_tile[1] - dy)
+        if a in region:
+            out.append((a, (dx, dy)))
+    return out
+
+
+def beyond_door(dungeon, a, step):
+    """Primeiro tile depois da(s) porta(s) andando de `a` na direção `step`
+    (duas portas podem ficar coladas)."""
+    x, y = a[0] + step[0], a[1] + step[1]
+    while (x, y) in dungeon.door_at:
+        x, y = x + step[0], y + step[1]
+    return (x, y)
+
+
+def elevator_groups(tiles, arrival_wall):
+    """Separa os elevadores que a visão achou: (chegada, saídas). Chegada é o
+    grupo que encosta na parede acima de onde o personagem nasceu."""
+    arrival, exits = [], []
+    for g in tile_groups(tiles):
+        if any(chebyshev(t, w) <= 1 for t in g for w in arrival_wall):
+            arrival.append(g)
+        else:
+            exits.append(g)
+    return arrival, exits
+
+
+def elevator_fronts(group, dungeon, explored):
+    """Onde ficar para entrar: o chão descoberto e andável logo abaixo de
+    cada tile do elevador."""
+    fronts = set()
+    for x, y in group:
+        f = (x, y + 1)
+        if f in explored and dungeon.is_walkable(*f):
+            fronts.add(f)
+    return fronts
+
+
 # ------------------------------------------------------------------ o bot
 class RoomBot:
-    """Lê a sala onde o personagem está: combate primeiro, depois anda até a
-    visão computacional ter analisado todos os tiles dela."""
+    """Joga o andar: combate, cura, elevador de saída, ler o nó, pegar kits
+    e a busca em profundidade pelas portas, nessa ordem de prioridade."""
 
     def __init__(self, log=None):
         self.log = log or (lambda event: None)
@@ -185,14 +270,16 @@ class RoomBot:
     # -------------------------------------------------------------- estado
     def reset(self, reason):
         self.state = ESPERANDO
+        self.start = None               # tile onde o personagem nasceu no andar
+        self.arrival_wall = ()          # parede do elevador de chegada (acima do start)
         self.covered = set()            # tiles visíveis numa análise da visão computacional
         self.cv_count = None            # última análise já contada
         self.zombies = set()            # zumbis da última análise
         self.found = {"porta": set(), "elevador": set(), "kit": set()}   # acumulado (não se mexem)
         self.region, self.targets = set(), set()
         self.path, self.goal = [], None
+        self._go_key = None             # para onde o caminho atual leva
         self._planned_from = None       # tile de onde o caminho foi calculado
-        self.at_goal = False            # já está num objetivo (caminho vazio de propósito)
         self.unreachable = set()
         self.stuck = {}                 # tile -> até quando evitar
         self.base, self.base_since = None, 0.0
@@ -200,6 +287,26 @@ class RoomBot:
         self.ignore = {}                # tile do zumbi -> até quando ignorar
         self.done_regions = set()       # salas já anunciadas como lidas
         self.last_goal_logged = None
+        # busca em profundidade
+        self.read_tiles = set()         # união dos nós já lidos (nó visitado)
+        self.rooms_read = 0
+        self.stack = []                 # portas atravessadas: dict(A, dir, key, parent)
+        self.tried = set()              # portas resolvidas (menor tile da porta)
+        self.door_cool = {}             # porta -> até quando deixar de lado
+        self.crossing = None            # travessia em curso
+        self.back = None                # volta em curso (porta tirada da pilha)
+        self.map_doors = False          # reserva: portas da tela que a visão não marcou
+        self.finished_logged = False
+        # kits, cura, elevador
+        self.kits_done = set()
+        self.kit_seen = {}              # tile -> [análises que viram o kit, análises que viram o tile sem kit]
+        self.kit_tries = {}
+        self.kit_try = None             # (tile, kits guardados antes do Espaço)
+        self.exit_seen = set()
+        self.exit_bad = set()           # frentes de elevador que não funcionaram
+        self.exit_tries = {}
+        self.exit_try = None
+        self.exit_target = None         # indo ao elevador (zumbi a 2 não interrompe)
         self.log({"evento": "reset", "motivo": reason})
 
     def _see(self, game):
@@ -211,7 +318,28 @@ class RoomBot:
         self.zombies = set(game.cv_found.get("zumbi", ()))
         for c in self.found:
             self.found[c] |= set(game.cv_found.get(c, ()))
+        now = set(game.cv_found.get("kit", ()))
+        for k in self.found["kit"]:                      # kit de verdade aparece em várias análises
+            if k in now:
+                self.kit_seen.setdefault(k, [0, 0])[0] += 1
+            elif k in game.cv_seen and k != game.player.tile:
+                self.kit_seen.setdefault(k, [0, 0])[1] += 1
         return True
+
+    def kits_confirmed(self):
+        """Kits vistos em BOT_KIT_CONFIRM análises e mais vezes vistos que
+        não vistos com o tile à vista (filtra os falsos positivos da visão)."""
+        return {k for k, (hit, miss) in self.kit_seen.items()
+                if hit >= S.BOT_KIT_CONFIRM and hit > miss}
+
+    def label(self):
+        """Texto do HUD."""
+        if self.state == EXPLORANDO:
+            done, total = self.progress()
+            return f"explorando {done}/{total} · salas {self.rooms_read}"
+        if self.state == VOLTANDO:
+            return f"voltando ({len(self.stack) + 1})"
+        return LABELS.get(self.state, self.state)
 
     # -------------------------------------------------------------- quadro
     def update(self, game, dt):
@@ -224,33 +352,119 @@ class RoomBot:
         if game.phase != "play" or p.dead:
             self.state = ESPERANDO
             return BotInput()
+        if self.start is None:                           # saiu do elevador de chegada
+            self.start = p.tile
+            self.arrival_wall = ((p.tile[0], p.tile[1] - 1), (p.tile[0] + 1, p.tile[1] - 1))
         new = self._see(game)
         if new:
             self.log({"evento": "analise", "n": self.cv_count, "tile": list(p.tile), "vida": p.hp,
                       "zumbis": sorted(map(list, self.zombies)),
                       **{c: len(v) for c, v in self.found.items()},
                       "lidos": len(self.covered)})
-        if p.busy:                                       # atacando, levando dano: espera
+        if p.busy:                                       # atacando, levando dano, pegando kit: espera
+            self.base = None
             return BotInput()
+        self._check_tries(game)
         here = p.target or p.tile
+        if here != self.base:
+            self.base, self.base_since = here, self.time
         self.stuck = {t: until for t, until in self.stuck.items() if until > self.time}
         self.ignore = {t: until for t, until in self.ignore.items() if until > self.time}
 
-        # 1. combate: zumbi visto a até BOT_ENGAGE_RADIUS
-        threats = [z for z in self.zombies
-                   if chebyshev(z, here) <= S.BOT_ENGAGE_RADIUS and z not in self.ignore]
+        # 1. combate: zumbi visto perto (indo ao elevador, só o colado)
+        radius = S.BOT_ELEVATOR_ENGAGE if self.exit_target else S.BOT_ENGAGE_RADIUS
+        threats = [z for z in self.zombies if chebyshev(z, here) <= radius and z not in self.ignore]
         if threats:
             self.state = COMBATE
             self.path, self.goal = [], None
-            self._planned_from, self.at_goal, self.base = None, False, None   # depois replaneja do zero
+            self._go_key, self.base = None, None         # depois replaneja do zero
             if p.target is not None:                     # termina o passo e para
                 return BotInput()
             return self._fight(game, min(threats, key=lambda z: (chebyshev(z, p.tile), z)))
         self.attacks.clear()
 
-        # 2. explorar a sala até ela estar toda lida
-        return self._explore(game, here, new)
+        # 2. vida baixa, com kit e sem zumbi por perto: usa o kit
+        if (p.hp <= S.BOT_HEAL_HP and getattr(p, "medkits", 0) > 0 and p.hp < S.PLAYER_HP
+                and not getattr(p, "heal_queued", False)
+                and not any(chebyshev(z, here) <= S.ZOMBIE_CHASE_RADIUS for z in self.zombies)):
+            self.state = CURANDO
+            self.log({"evento": "cura", "tile": list(p.tile), "vida": p.hp, "kits": p.medkits})
+            return BotInput(heal=True)
 
+        # 3. elevador de saída à vista: prioridade máxima
+        out = self._elevator(game, here, new)
+        if out is not None:
+            return out
+
+        # travessia: chegou do outro lado da porta?
+        d = game.dungeon
+        c = self.crossing
+        if c and c["started"] and here not in d.door_at and here not in c["parent"]:
+            self._crossed(here)
+        if here not in d.door_at:
+            # 4. ler o nó onde está
+            out = self._explore(game, here, new)
+            if out is not None:
+                return out
+            # 5. pegar os kits do nó
+            out = self._collect(game, here, new)
+            if out is not None:
+                return out
+        # 6. busca em profundidade pelas portas
+        return self._dfs(game, here, new)
+
+    # -------------------------------------------------------------- andar
+    def _go(self, game, here, goal, key, new):
+        """Anda até um tile em que `goal(tile)`. Devolve o BotInput do passo,
+        None se já está num objetivo ou NOPATH se não há caminho. O caminho é
+        refeito a cada tile, a cada análise e quando o destino muda."""
+        if key != self._go_key or new or self._planned_from != here or not self.path:
+            d, explored = game.dungeon, game.vision.explored
+            path = find_path(d, explored, here, goal, set(self.zombies) | set(self.stuck))
+            if path is None:                             # tenta sem os zumbis no caminho
+                path = find_path(d, explored, here, goal, set(self.stuck))
+            self.path, self._go_key, self._planned_from = path, key, here
+            self.goal = path[-1] if path else None
+            if self.goal != self.last_goal_logged:
+                self.last_goal_logged = self.goal
+                self.log({"evento": "decisao", "tile": list(here), "estado": self.state,
+                          "alvo": list(self.goal) if self.goal else None,
+                          "faltam": len(self.targets), "sala": len(self.region)})
+        if self.path is None:
+            return NOPATH
+        if not self.path:
+            return None
+        # travado no mesmo tile (zumbi que a visão não viu, por exemplo)?
+        if self.base == here and self.time - self.base_since > S.BOT_STUCK_TIME:
+            self.stuck[self.path[0]] = self.time + S.BOT_STUCK_FORGET
+            self.log({"evento": "travado", "tile": list(here), "evita": list(self.path[0])})
+            self.base_since = self.time
+            self._go_key = None
+        step = (self.path[0][0] - here[0], self.path[0][1] - here[1])
+        return BotInput(keys=step_keys(step))
+
+    def _check_tries(self, game):
+        """Confere o resultado do último Espaço num kit ou no elevador."""
+        p = game.player
+        if self.kit_try is not None:
+            tile, before = self.kit_try
+            self.kit_try = None
+            if getattr(p, "medkits", 0) > before:
+                self.kits_done.add(tile)
+                self.log({"evento": "kit", "resultado": "pego", "tile": list(tile)})
+            else:
+                n = self.kit_tries[tile] = self.kit_tries.get(tile, 0) + 1
+                if n >= S.BOT_PICKUP_TRIES:
+                    self.kits_done.add(tile)
+                    self.log({"evento": "kit", "resultado": "desistiu", "tile": list(tile)})
+        if self.exit_try is not None:                    # ainda no jogo: não entrou
+            tile, self.exit_try = self.exit_try, None
+            n = self.exit_tries[tile] = self.exit_tries.get(tile, 0) + 1
+            if n >= S.BOT_EXIT_TRIES:
+                self.exit_bad.add(tile)
+                self.log({"evento": "elevador", "resultado": "frente_ruim", "tile": list(tile)})
+
+    # -------------------------------------------------------------- combate
     def _fight(self, game, zombie):
         p = game.player
         d, dmg = attack_direction(p.tile, zombie, p.facing)
@@ -275,108 +489,255 @@ class RoomBot:
                   "dano_esperado": dmg, "vida": p.hp})
         return BotInput(space=True)
 
+    # -------------------------------------------------------------- elevador
+    def _elevator(self, game, here, new):
+        """Elevador de saída visto: anda até a frente dele e aperta Espaço."""
+        d, explored = game.dungeon, game.vision.explored
+        _, exits = elevator_groups(self.found["elevador"], self.arrival_wall)
+        fronts = set()
+        for g in exits:
+            if min(g) not in self.exit_seen:
+                self.exit_seen.add(min(g))
+                self.log({"evento": "elevador", "resultado": "visto", "tiles": sorted(map(list, g))})
+            fronts |= elevator_fronts(g, d, explored) - self.exit_bad
+        if not fronts:
+            self.exit_target = None
+            return None
+        out = self._go(game, here, lambda t: t in fronts, "elevador", new)
+        if out is NOPATH:                                # à vista, mas sem caminho conhecido ainda
+            self.exit_target = None
+            return None
+        self.state, self.exit_target = ELEVADOR, True
+        if out is not None:
+            return out
+        if game.player.target is not None:
+            return BotInput()
+        self.exit_try = here
+        self.log({"evento": "elevador", "resultado": "tentativa", "tile": list(here)})
+        return BotInput(space=True)
+
+    # -------------------------------------------------------------- ler o nó
     def _explore(self, game, here, new):
+        """Anda até a visão computacional ter lido o nó. None quando está lido."""
         d, explored = game.dungeon, game.vision.explored
         self.region = room_region(d, explored, here)
         self.targets = ((self.region - self.covered) | frontier(self.region, explored)) - self.unreachable
         if not self.targets:
-            return self._finish(game)
+            self._room_read(game)
+            return None
         self.state = EXPLORANDO
-
-        # travado no mesmo tile (zumbi que a visão não viu, por exemplo)?
-        if here != self.base:
-            self.base, self.base_since = here, self.time
-        elif self.path and self.time - self.base_since > S.BOT_STUCK_TIME:
-            self.stuck[self.path[0]] = self.time + S.BOT_STUCK_FORGET
-            self.log({"evento": "travado", "tile": list(here), "evita": list(self.path[0])})
-            self.base_since = self.time
-
         # no objetivo, parado, e o alvo não foi lido (visão não alcança): desiste dele
-        if (self.at_goal and self._planned_from == here and self.base == here
+        if (self._go_key == "ler" and self.path == [] and self.base == here
                 and self.time - self.base_since > S.BOT_STUCK_TIME):
             lost = {u for u in self.targets if chebyshev(u, here) <= S.BOT_GOAL_REACH + 1} or set(self.targets)
             self.unreachable |= lost
             self.log({"evento": "inalcancavel", "tiles": sorted(map(list, lost))})
             self.base_since = self.time
             self.targets -= lost
+            self._go_key = None
             if not self.targets:
-                return self._finish(game)
-            self._planned_from, self.at_goal = None, False
-
-        # refaz o caminho a cada tile e a cada análise nova (zumbis e alvos mudam)
-        if new or not self.path or self._planned_from != here:
-            self._plan(game, here)
-        if not self.path:
+                self._room_read(game)
+                return None
+        out = self._go(game, here, view_goal(d, self.targets, S.BOT_GOAL_REACH), "ler", new)
+        if out is NOPATH:
+            self.unreachable |= self.targets
+            self.log({"evento": "inalcancavel", "tiles": sorted(map(list, self.targets))})
+            self._go_key = None
             return BotInput()
-        # andando (p.target): segura a direção do próximo trecho para emendar sem pausa
-        step = (self.path[0][0] - here[0], self.path[0][1] - here[1])
-        return BotInput(keys=step_keys(step))
+        return out or BotInput()                         # no objetivo: espera a próxima análise
 
-    def _plan(self, game, here):
-        """Caminho até perto (BOT_GOAL_REACH) do alvo mais próximo."""
-        d, explored = game.dungeon, game.vision.explored
-        targets = self.targets
-        goal = view_goal(d, targets, S.BOT_GOAL_REACH)
-        blocked = set(self.zombies) | set(self.stuck)
-        path = find_path(d, explored, here, goal, blocked)
-        if path is None:                                 # tenta sem os zumbis no caminho
-            path = find_path(d, explored, here, goal, set(self.stuck))
-        if path is None:
-            self.unreachable |= targets
-            self.log({"evento": "inalcancavel", "tiles": sorted(map(list, targets))})
-            path = []
-        self.at_goal = path == [] and not self.targets <= self.unreachable
-        self.path = path
-        self.goal = path[-1] if path else None
-        self._planned_from = here
-        if self.goal != self.last_goal_logged:
-            self.last_goal_logged = self.goal
-            self.log({"evento": "decisao", "tile": list(here), "alvo": list(self.goal) if self.goal else None,
-                      "faltam": len(self.targets), "sala": len(self.region)})
-
-
-    def _finish(self, game):
-        self.state = SALA_LIDA
-        self.path, self.goal = [], None
+    def _room_read(self, game):
+        self.read_tiles |= self.region
         key = min(self.region)
-        if key not in self.done_regions:
-            self.done_regions.add(key)
-            s = self.summary()
-            game.show_message(f"Sala lida — {s['portas']} portas · {s['elevadores']} elevador · "
-                              f"{s['kits']} kits · {s['zumbis']} zumbis à vista", 4.0)
-            self.log({"evento": "sala_lida", "tiles": len(self.region),
-                      "inalcancaveis": len(self.unreachable), **s})
+        if key in self.done_regions:
+            return
+        self.done_regions.add(key)
+        self.rooms_read += 1
+        s = self.summary()
+        game.show_message(f"Sala lida — {s['portas']} portas · {s['elevadores']} elevador · "
+                          f"{s['kits']} kits · {s['zumbis']} zumbis à vista", 3.0)
+        self.log({"evento": "sala_lida", "tiles": len(self.region),
+                  "inalcancaveis": len(self.unreachable), "salas_lidas": self.rooms_read, **s})
+
+    # -------------------------------------------------------------- kits
+    def _collect(self, game, here, new):
+        """Nó lido: anda até cada kit que a visão achou nele e aperta Espaço
+        em cima. None quando não sobrou kit."""
+        kits = {k for k in self.kits_confirmed() if k in self.region and k not in self.kits_done}
+        if not kits:
+            return None
+        out = self._go(game, here, lambda t: t in kits, "kit", new)
+        if out is NOPATH:
+            self.kits_done |= kits
+            self.log({"evento": "kit", "resultado": "sem_caminho", "tiles": sorted(map(list, kits))})
+            return None
+        self.state = COLETANDO
+        if out is not None:
+            return out
+        if game.player.target is not None:
+            return BotInput()
+        self.kit_try = (here, getattr(game.player, "medkits", 0))
+        return BotInput(space=True)
+
+    # -------------------------------------------------------------- DFS
+    def _dfs(self, game, here, new):
+        d = game.dungeon
+        if self.crossing:
+            return self._cross(game, here, new)
+        if self.back:
+            return self._go_back(game, here, new)
+        if here in d.door_at:                            # parado numa porta sem motivo: sai dela
+            out = self._go(game, here, lambda t: t not in d.door_at, "sair_porta", new)
+            return BotInput() if out in (None, NOPATH) else out
+        if self._choose_door(game, here, self.region):  # porta nova colada no nó
+            return self._cross(game, here, new)
+        if self.stack:                                   # nó sem porta nova: volta
+            self.back = self.stack.pop()
+            self.state = VOLTANDO
+            self.log({"evento": "voltando", "tile": list(here), "porta": list(self.back["key"]),
+                      "pilha": len(self.stack)})
+            return self._go_back(game, here, new)
+        # pilha vazia: alguma porta pendente em qualquer nó já lido
+        if self._choose_door(game, here, self.read_tiles):
+            return self._cross(game, here, new)
+        if not self.map_doors:                           # reserva: portas que a visão não marcou
+            self.map_doors = True
+            self.log({"evento": "reserva", "tile": list(here)})
+            return BotInput()
+        self.state = ANDAR_EXPLORADO
+        self.path, self.goal = [], None
+        if not self.finished_logged:
+            self.finished_logged = True
+            self.log({"evento": "andar_explorado", "salas_lidas": self.rooms_read,
+                      "portas": len(self.tried)})
+            game.show_message(f"Andar explorado — {self.rooms_read} salas, saída não achada", 4.0)
         return BotInput()
 
+    def _door_tiles(self, game):
+        tiles = set(self.found["porta"])
+        if self.map_doors:
+            explored = game.vision.explored
+            tiles |= {t for t in game.dungeon.door_at if t in explored}
+        return tiles
+
+    def _choose_door(self, game, here, region):
+        """Escolhe a porta não resolvida mais perto (pelo caminho) com um lado
+        em `region` e começa a travessia. False se não há."""
+        d = game.dungeon
+        cands = {}
+        for t in self._door_tiles(game):
+            door = d.door_at.get(t)
+            if door is None:
+                continue
+            key = min(door.tiles)
+            if key in self.tried or self.door_cool.get(key, 0) > self.time:
+                continue
+            for a, step in door_crossings(d, region, t):
+                b = beyond_door(d, a, step)
+                if b in self.read_tiles:                 # aresta para um nó já visitado
+                    self.tried.add(key)
+                    self.log({"evento": "porta", "resultado": "ja_visitada", "porta": list(key)})
+                    break
+                cands[a] = (step, key)
+        cands = {a: v for a, v in cands.items() if v[1] not in self.tried}
+        if not cands:
+            return False
+        path = find_path(d, game.vision.explored, here, lambda t: t in cands, set(self.stuck))
+        if path is None:
+            for _, key in cands.values():
+                self.door_cool[key] = self.time + S.BOT_DOOR_COOLDOWN
+            self.log({"evento": "porta", "resultado": "sem_caminho",
+                      "portas": sorted(list(k) for k in {k for _, k in cands.values()})})
+            return False
+        a = path[-1] if path else here
+        step, key = cands[a]
+        self.crossing = {"A": a, "dir": step, "key": key, "presses": 0, "started": False,
+                         "parent": frozenset(room_region(d, game.vision.explored, a))}
+        self.log({"evento": "porta", "resultado": "escolhida", "porta": list(key), "lado": list(a),
+                  "direcao": DIR_NAME[step]})
+        return True
+
+    def _cross(self, game, here, new):
+        """Atravessa a porta: vai até A, vira, abre (Espaço) e passa reto."""
+        c, d, p = self.crossing, game.dungeon, game.player
+        self.state = PORTA
+        a, (dx, dy) = c["A"], c["dir"]
+        k = max(abs(here[0] - a[0]), abs(here[1] - a[1]))
+        on_line = here == a or (here in d.door_at and here == (a[0] + dx * k, a[1] + dy * k))
+        if not on_line:
+            out = self._go(game, here, lambda t: t == a, ("porta", c["key"]), new)
+            if out is NOPATH:
+                self._drop_crossing("sem_caminho")
+                return BotInput()
+            if out is not None:
+                return out
+        c["started"] = True
+        nxt = (here[0] + dx, here[1] + dy)
+        door = d.door_at.get(nxt)
+        if door is not None and not door.open:
+            if p.target is not None:                     # no meio do passo: para antes
+                return BotInput()
+            name = DIR_NAME[(dx, dy)]
+            if p.facing != name:                         # parado: só vira
+                return BotInput(keys=Keys({FACING_KEY[name]: True}))
+            c["presses"] += 1
+            if c["presses"] > S.BOT_DOOR_TRIES:
+                self._drop_crossing("nao_abriu")
+                return BotInput()
+            self.log({"evento": "porta", "resultado": "abrindo", "porta": list(c["key"]), "tile": list(here)})
+            return BotInput(space=True)
+        if here == a and beyond_door(d, a, (dx, dy)) in self.read_tiles:
+            self.tried.add(c["key"])
+            self.log({"evento": "porta", "resultado": "ja_visitada", "porta": list(c["key"])})
+            self.crossing = None
+            return BotInput()
+        if self.base == here and self.time - self.base_since > 2 * S.BOT_STUCK_TIME:
+            self._drop_crossing("travado")
+            return BotInput()
+        return BotInput(keys=step_keys((dx, dy)))
+
+    def _crossed(self, here):
+        c = self.crossing
+        self.crossing = None
+        self.tried.add(c["key"])
+        self.stack.append(c)
+        self._go_key = None
+        self.log({"evento": "atravessou", "porta": list(c["key"]), "tile": list(here), "pilha": len(self.stack)})
+
+    def _drop_crossing(self, reason):
+        c = self.crossing
+        self.crossing = None
+        self.door_cool[c["key"]] = self.time + S.BOT_DOOR_COOLDOWN
+        self.log({"evento": "porta", "resultado": reason, "porta": list(c["key"])})
+
+    def _go_back(self, game, here, new):
+        """Volta pela porta do topo da pilha até o nó de onde veio."""
+        b = self.back
+        self.state = VOLTANDO
+        if here in b["parent"] and here not in game.dungeon.door_at:
+            self.back = None
+            self.log({"evento": "voltou", "tile": list(here), "pilha": len(self.stack)})
+            return BotInput()
+        out = self._go(game, here, lambda t: t == b["A"], ("volta", b["key"]), new)
+        if out is NOPATH:
+            self.back = None
+            self.log({"evento": "voltando", "resultado": "sem_caminho", "porta": list(b["key"])})
+            return BotInput()
+        return out or BotInput()
+
+    # -------------------------------------------------------------- resumo
     def summary(self):
         """O que a visão computacional achou na sala (e nas paredes em volta)."""
         around = ring(self.region, 2)
         doors = {t for t in self.found["porta"] if t in around}
         lifts = {t for t in self.found["elevador"] if t in around}
         return {
-            "portas": _groups(doors),
-            "elevadores": _groups(lifts),
-            "kits": len({t for t in self.found["kit"] if t in self.region}),
+            "portas": len(tile_groups(doors)),
+            "elevadores": len(tile_groups(lifts)),
+            "kits": len({t for t in self.kits_confirmed() if t in self.region}),
             "zumbis": len({t for t in self.zombies if t in self.region}),
         }
 
     def progress(self):
         """(lidos, total) da sala atual, para o HUD."""
         return len(self.region & self.covered), len(self.region | self.targets)
-
-
-def _groups(tiles):
-    """Quantos grupos de tiles vizinhos (8 direções): portas e elevadores
-    ocupam 2 tiles cada."""
-    left, n = set(tiles), 0
-    while left:
-        n += 1
-        todo = [left.pop()]
-        while todo:
-            x, y = todo.pop()
-            for dx, dy in N8:
-                t = (x + dx, y + dy)
-                if t in left:
-                    left.remove(t)
-                    todo.append(t)
-    return n

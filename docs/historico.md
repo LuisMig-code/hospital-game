@@ -2,6 +2,23 @@
 
 Registro do que foi implementado em cada etapa, da mais recente para a mais antiga. Ao adicionar algo novo, inclua uma entrada aqui e atualize os outros documentos afetados.
 
+## 2026-12-14 — Bot explora o andar (DFS pelas portas), pega kits e entra no elevador — branch `cv-implementation`
+- O bot (`bot.py`) não para mais na primeira sala. O andar vira um **grafo**:
+  - os nós são as regiões separadas por portas (sala, corredor, ou os dois), e cada uma é lida inteira;
+  - as arestas são as portas que a visão computacional acha e o mapa confirma.
+- Uma **busca em profundidade** percorre o grafo:
+  - vai até o tile em frente à porta mais perto ainda não tentada, vira, abre com Espaço (só se estiver fechada) e passa reto;
+  - empilha a porta e, sem porta nova, volta pela do topo da pilha;
+  - porta que dá num nó já lido não é atravessada;
+  - pilha vazia sem porta pendente: usa as portas da tela que a visão não marcou e, se nem assim, "Andar explorado".
+- Depois de ler um nó, pega os **kits** que a visão achou nele: para em cima, aperta Espaço e confere pelo contador. Um kit só conta se aparecer em 2 análises, para ignorar os falsos positivos da visão.
+- Com vida ≤ 4, kit guardado e nenhum zumbi a até 5 tiles, usa o kit (**H**).
+- **Elevador de saída** visto pela visão, com caminho: prioridade máxima. O bot separa a chegada (acima de onde nasceu) da saída, vai até a frente e aperta Espaço; no caminho só luta com zumbi colado. No andar novo, recomeça.
+- Na tela: X nas portas já resolvidas e contorno na porta da travessia. O HUD mostra o estado (`explorando lidos/total · salas n`, `abrindo porta`, `voltando (n)`, `pegando kit`, `indo ao elevador`...). Eventos novos no log: `porta`, `atravessou`, `voltando`, `voltou`, `kit`, `cura`, `elevador`, `reserva` e `andar_explorado`.
+- Novo `tools/bot_eval.py`: roda o bot sem janela em várias seeds e mostra o andar alcançado, o tempo, as salas, os kits e os golpes. Em 10 seeds, o bot pegou o elevador em todas, sem levar golpe.
+- Constantes novas `BOT_ELEVATOR_ENGAGE`, `BOT_HEAL_HP`, `BOT_KIT_CONFIRM`, `BOT_PICKUP_TRIES`, `BOT_EXIT_TRIES`, `BOT_DOOR_TRIES` e `BOT_DOOR_COOLDOWN`. Novos testes do grafo, da DFS, dos kits, do elevador e da cura; o teste de integração agora vai até o elevador.
+- Corrigido: o desenho do bot quebrava o jogo quando ele ficava sem caminho.
+
 ## 2026-12-05 — Documentação do bot — branch `cv-implementation`
 - Novo [bot.md](bot.md) com o algoritmo do bot passo a passo:
   - o que ele pode saber;

@@ -182,7 +182,14 @@ A geometria da janela e dos atributos (`PAD_X`, `PAD_UP`, `CELL`, `BINS`, `HUE_B
 | `BOT_STUCK_FORGET` | 3.0 | Por quantos segundos evita esse tile |
 | `BOT_MAX_FAR_ATTACKS` | 3 | Golpes seguidos num zumbi a 2 tiles que não chega: passa a ignorá-lo |
 | `BOT_IGNORE_TIME` | 3.0 | Por quantos segundos ignora esse zumbi |
-| `BOT_PATH_COLOR` | (80, 220, 230) | Caminho e objetivo do bot na tela (ciano) |
+| `BOT_ELEVATOR_ENGAGE` | 1 | Indo ao elevador de saída, só luta com zumbi a até isso (colado) |
+| `BOT_HEAL_HP` | 4 | Vida até isso, com kit guardado e nenhum zumbi visto a até `ZOMBIE_CHASE_RADIUS`: usa o kit (H) |
+| `BOT_KIT_CONFIRM` | 2 | Análises da visão computacional que precisam ver um kit para ele contar (e mais vezes visto que não visto com o tile à vista): filtra os falsos positivos |
+| `BOT_PICKUP_TRIES` | 2 | Espaços em cima de um kit sem ele ser guardado: desiste dele |
+| `BOT_EXIT_TRIES` | 2 | Espaços numa frente de elevador sem entrar: a frente é descartada |
+| `BOT_DOOR_TRIES` | 3 | Espaços numa porta que não abre: a porta fica de lado |
+| `BOT_DOOR_COOLDOWN` | 8.0 | Segundos que uma porta sem caminho, que não abriu ou travada fica de lado |
+| `BOT_PATH_COLOR` | (80, 220, 230) | Caminho e objetivo do bot na tela (ciano); também o X das portas resolvidas e o contorno da porta da travessia |
 | `BOT_TODO_COLOR` | (255, 255, 255) | Contorno dos tiles da sala ainda não lidos |
 
 ## Gravação da tela (F9)

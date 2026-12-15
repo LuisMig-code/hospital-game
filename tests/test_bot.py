@@ -128,12 +128,40 @@ class AttackTests(unittest.TestCase):
         self.assertEqual(d, "down")                       # diagonal: já virado para um lado serve
 
 
-def fake_game(dungeon, tile, zombies=(), facing="down"):
-    p = SimpleNamespace(tile=tile, target=None, facing=facing, busy=False, dead=False, hp=10)
+def fake_game(dungeon, tile, zombies=(), facing="down", seen=None, explored=None):
+    p = SimpleNamespace(tile=tile, target=None, facing=facing, busy=False, dead=False, hp=10,
+                        medkits=0, heal_queued=False)
+    every = {(x, y) for y in range(dungeon.height) for x in range(dungeon.width)}
     return SimpleNamespace(dungeon=dungeon, phase="play", player=p, cv_count=1,
-                           cv_seen=frozenset(ALL), cv_found={"zumbi": set(zombies), "porta": set(),
-                                                             "elevador": set(), "kit": set()},
-                           vision=SimpleNamespace(explored=ALL), show_message=lambda *a: None)
+                           cv_seen=frozenset(every if seen is None else seen),
+                           cv_found={"zumbi": set(zombies), "porta": set(), "elevador": set(), "kit": set()},
+                           vision=SimpleNamespace(explored=every if explored is None else explored),
+                           show_message=lambda *a: None)
+
+
+def room():
+    """ROOM novo (as portas mudam de estado nos testes)."""
+    return make([
+        "##########",
+        "#....#...#",
+        "#.m..D...#",
+        "#....D...#",
+        "#....#...#",
+        "##########",
+    ])
+
+
+LEFT = {(x, y) for x in range(1, 5) for y in range(1, 5)}
+RIGHT = {(x, y) for x in range(6, 9) for y in range(1, 5)}
+
+
+def tick(bot, g, n=1):
+    """n quadros, cada um com uma análise nova da visão computacional."""
+    out = None
+    for _ in range(n):
+        g.cv_count += 1
+        out = bot.update(g, 1 / 30)
+    return out
 
 
 class BotTests(unittest.TestCase):
@@ -157,16 +185,18 @@ class BotTests(unittest.TestCase):
         self.assertEqual(bot.state, B.EXPLORANDO)
         self.assertTrue(any(out.keys.values()))           # anda para o resto da sala
 
-    def test_room_read_when_everything_covered(self):
+    def test_room_read_then_looks_for_doors(self):
         g = fake_game(ROOM, (1, 1))
         messages = []
         g.show_message = lambda text, *a: messages.append(text)
         bot = B.RoomBot()
         out = bot.update(g, 1 / 30)
-        self.assertEqual(bot.state, B.SALA_LIDA)
-        self.assertFalse(any(out.keys.values()))
+        self.assertNotEqual(bot.state, B.EXPLORANDO)
+        self.assertEqual(bot.rooms_read, 1)
+        self.assertFalse(out.space or any(out.keys.values()))
         self.assertEqual(bot.progress(), (16, 16))
         self.assertTrue(messages and messages[0].startswith("Sala lida"))
+        self.assertLessEqual(LEFT, bot.read_tiles)
 
     def test_waits_outside_play(self):
         g = fake_game(ROOM, (3, 3), zombies={(4, 3)})
@@ -175,8 +205,162 @@ class BotTests(unittest.TestCase):
         self.assertFalse(out.space or any(out.keys.values()))
 
 
+class GraphTests(unittest.TestCase):
+    def test_door_crossings_from_each_side(self):
+        self.assertEqual(B.door_crossings(ROOM, LEFT, (5, 2)), [((4, 2), (1, 0))])
+        self.assertEqual(B.door_crossings(ROOM, RIGHT, (5, 3)), [((6, 3), (-1, 0))])
+        self.assertEqual(B.door_crossings(ROOM, LEFT, (4, 2)), [])        # não é porta
+        d = make([
+            "#######",
+            "#.....#",
+            "###DD##",
+            "#.....#",
+            "#######",
+        ])
+        top = {(x, 1) for x in range(1, 6)}
+        bottom = {(x, 3) for x in range(1, 6)}
+        self.assertEqual(B.door_crossings(d, top, (3, 2)), [((3, 1), (0, 1))])
+        self.assertEqual(B.door_crossings(d, bottom, (4, 2)), [((4, 3), (0, -1))])
+        self.assertEqual(B.beyond_door(d, (3, 1), (0, 1)), (3, 3))
+
+    def test_tile_groups(self):
+        groups = B.tile_groups({(5, 2), (5, 3), (9, 9), (10, 9)})
+        self.assertEqual(groups, [frozenset({(5, 2), (5, 3)}), frozenset({(9, 9), (10, 9)})])
+
+    def test_elevator_groups_split_arrival_and_exit(self):
+        arrival, exits = B.elevator_groups({(2, 0), (3, 0), (8, 0), (9, 0)}, ((2, 0), (3, 0)))
+        self.assertEqual(arrival, [frozenset({(2, 0), (3, 0)})])
+        self.assertEqual(exits, [frozenset({(8, 0), (9, 0)})])
+        self.assertEqual(B.elevator_fronts(exits[0], ROOM, ALL), {(8, 1)})   # (9,1) é parede
+        self.assertEqual(B.elevator_fronts(frozenset({(7, 0), (8, 0)}), ROOM, ALL), {(7, 1), (8, 1)})
+
+
+class DfsTests(unittest.TestCase):
+    def test_opens_closed_door_and_walks_through(self):
+        d = room()
+        g = fake_game(d, (4, 2), facing="down")
+        g.cv_found["porta"] = {(5, 2), (5, 3)}
+        bot = B.RoomBot()
+        out = tick(bot, g)
+        self.assertEqual(bot.state, B.PORTA)
+        self.assertTrue(out.keys[pygame.K_d])             # parado: só vira para a porta
+        self.assertFalse(out.space)
+        g.player.facing = "right"
+        out = tick(bot, g)
+        self.assertTrue(out.space)                        # abre
+        door = d.door_at[(5, 2)]
+        door.open = True
+        out = tick(bot, g)
+        self.assertFalse(out.space)                       # aberta: nunca Espaço (fecharia)
+        self.assertTrue(out.keys[pygame.K_d])             # passa reto
+        g.player.tile = (6, 2)                            # do outro lado
+        tick(bot, g)
+        self.assertIn((5, 2), bot.tried)
+        # a sala da direita não tem porta nova: a porta sai da pilha e ele volta por ela
+        self.assertEqual(bot.stack, [])
+        self.assertEqual(bot.back["key"], (5, 2))
+        self.assertEqual(bot.state, B.VOLTANDO)
+
+    def test_door_to_visited_node_is_not_crossed(self):
+        d = room()
+        d.door_at[(5, 2)].open = True
+        g = fake_game(d, (4, 2), facing="right")
+        g.cv_found["porta"] = {(5, 2), (5, 3)}
+        bot = B.RoomBot()
+        bot.dungeon = d                                   # sem o reset do andar novo
+        bot.read_tiles |= RIGHT
+        out = tick(bot, g)
+        self.assertIn((5, 2), bot.tried)
+        self.assertIsNone(bot.crossing)
+        self.assertFalse(out.space)
+        self.assertEqual(bot.stack, [])
+
+    def test_backtracks_through_the_door_it_came_from(self):
+        d = room()
+        d.door_at[(5, 2)].open = True
+        g = fake_game(d, (7, 2))
+        g.cv_found["porta"] = {(5, 2), (5, 3)}
+        bot = B.RoomBot()
+        bot.dungeon = d
+        bot.start, bot.read_tiles = (1, 1), set(LEFT)
+        bot.tried.add((5, 2))
+        bot.stack.append({"A": (4, 2), "dir": (1, 0), "key": (5, 2), "presses": 0, "started": True,
+                          "parent": frozenset(LEFT)})
+        out = tick(bot, g)
+        self.assertEqual(bot.state, B.VOLTANDO)
+        self.assertTrue(out.keys[pygame.K_a])             # anda para a esquerda, rumo à porta
+        self.assertEqual(bot.stack, [])
+        g.player.tile = (4, 2)                            # chegou ao nó de onde veio
+        tick(bot, g)
+        self.assertIsNone(bot.back)
+
+    def test_whole_floor_explored_without_exit(self):
+        d = room()
+        d.door_at[(5, 2)].open = True
+        g = fake_game(d, (1, 1))
+        g.cv_found["porta"] = {(5, 2), (5, 3)}
+        bot = B.RoomBot()
+        bot.dungeon = d
+        bot.read_tiles = set(LEFT | RIGHT)
+        for _ in range(3):
+            tick(bot, g)
+        self.assertEqual(bot.state, B.ANDAR_EXPLORADO)
+
+
+class ItemTests(unittest.TestCase):
+    def test_collects_confirmed_kit_after_reading_the_room(self):
+        d = room()
+        g = fake_game(d, (1, 1))
+        g.cv_found["kit"] = {(3, 3)}
+        bot = B.RoomBot()
+        tick(bot, g)
+        self.assertNotEqual(bot.state, B.COLETANDO)       # visto uma vez só: ainda não conta
+        out = tick(bot, g)
+        self.assertEqual(bot.state, B.COLETANDO)
+        self.assertTrue(any(out.keys.values()))           # anda até ele (desviando do móvel)
+        g.player.tile = (3, 3)
+        out = tick(bot, g)
+        self.assertTrue(out.space)
+        g.player.medkits = 1                              # o Game guardou o kit
+        tick(bot, g)
+        self.assertIn((3, 3), bot.kits_done)
+
+    def test_single_false_detection_is_ignored(self):
+        g = fake_game(room(), (1, 1))
+        bot = B.RoomBot()
+        g.cv_found["kit"] = {(3, 3)}
+        tick(bot, g)
+        g.cv_found["kit"] = set()
+        tick(bot, g, 3)
+        self.assertEqual(bot.kits_confirmed(), set())
+
+    def test_exit_elevator_has_priority_over_reading(self):
+        d = room()
+        g = fake_game(d, (1, 4), seen={(1, 4)})           # quase nada lido ainda
+        bot = B.RoomBot()
+        tick(bot, g)                                      # nasce em (1,4): chegada em (1,3)-(2,3)
+        g.cv_found["elevador"] = {(1, 3), (2, 3), (3, 0), (4, 0)}
+        out = tick(bot, g)
+        self.assertEqual(bot.state, B.ELEVADOR)
+        self.assertTrue(any(out.keys.values()))
+        g.player.tile = (3, 1)
+        out = tick(bot, g)
+        self.assertTrue(out.space)                        # entra
+        self.assertEqual(bot.exit_try, (3, 1))
+
+    def test_heals_when_low_and_safe(self):
+        g = fake_game(room(), (1, 1))
+        g.player.hp, g.player.medkits = 3, 1
+        out = B.RoomBot().update(g, 1 / 30)
+        self.assertTrue(out.heal)
+        g = fake_game(room(), (1, 1), zombies={(4, 4)})   # zumbi a 3: não é hora
+        g.player.hp, g.player.medkits = 3, 1
+        out = B.RoomBot().update(g, 1 / 30)
+        self.assertFalse(out.heal)
+
+
 class GameBotTests(unittest.TestCase):
-    def test_bot_reads_the_spawn_room(self):
+    def test_bot_reads_rooms_and_takes_the_exit(self):
         import main
         g = main.Game(42)
         if not g.cv.ready:
@@ -185,19 +369,28 @@ class GameBotTests(unittest.TestCase):
         g.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_b))
         self.assertIsNotNone(g.bot)
         self.assertTrue(g.show_cv)                        # o bot enxerga pela visão computacional
-        dt, room = 1 / 30, None
-        for _ in range(int(60 / dt)):
+        events = []
+        g.bot.log = events.append
+        dt, room, first = 1 / 30, None, None
+        for _ in range(int(120 / dt)):
             g.frame(dt, main._NO_KEYS)
             if room is None and g.phase == "play":
                 room = g.dungeon.room_at(g.player.tile)
-            if g.bot.state == B.SALA_LIDA:
+            if first is None and g.bot.rooms_read:
+                first = set(g.bot.covered)
+            if g.phase == "exit":
                 break
-        self.assertEqual(g.bot.state, B.SALA_LIDA)
-        self.assertFalse(g.player.dead)
         floor = {(x, y) for y in range(room.y, room.y + room.h) for x in range(room.x, room.x + room.w)
                  if g.dungeon.is_floor(x, y)}
-        self.assertLessEqual(floor, g.bot.covered)        # a sala inteira foi analisada
+        self.assertLessEqual(floor, first)                # a sala inicial foi lida inteira antes de sair
+        kinds = {e["evento"] for e in events}
+        self.assertIn("atravessou", kinds)                # foi para outras salas
+        self.assertGreaterEqual(g.bot.rooms_read, 2)
+        self.assertFalse(g.player.dead)
+        self.assertEqual(g.phase, "exit")                 # entrou no elevador de saída
         g.draw_hud()
+        g.bot.state, g.bot.path = B.EXPLORANDO, None      # sem caminho: o desenho não quebra
+        g.draw_world()
         g.handle_event(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_b))
         self.assertIsNone(g.bot)
 

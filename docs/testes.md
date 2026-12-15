@@ -127,8 +127,24 @@ venv\Scripts\python.exe tools/cv_train.py          # ~2 min, grava models/zumbi_
 - Sala como o bot a conhece: para nas portas, inclui os móveis, usa só os tiles descobertos e tem fronteira enquanto a sala não apareceu inteira.
 - Caminho: não corta quina, desvia de móveis, zumbis e porta fechada, e não passa por tile não descoberto. O objetivo precisa enxergar o alvo (parede no meio não vale).
 - Golpe: todo tile a até 2 do personagem é alcançado pela direção escolhida, com o dano do `damage_map`.
-- Com uma visão computacional falsa: zumbi colado faz o bot virar e depois apertar Espaço, sem andar; zumbi a 3 tiles não impede de explorar; sala toda vista dá `sala_lida` com a mensagem; fora do jogo normal (chegada do elevador), nada.
-- No jogo de verdade (seed 42, sem janela, análise síncrona): B liga o bot e a C. Em até 60 s de jogo, ele lê a sala inicial inteira, todos os tiles de chão do retângulo da sala, sem morrer. B desliga.
+- Grafo: `door_crossings` acha o tile de onde atravessar e a direção, dos 4 lados e dos dois lados da porta; `beyond_door` dá o tile depois da porta; `tile_groups` junta os 2 tiles de uma porta; `elevator_groups` separa o elevador de chegada do de saída; `elevator_fronts` só aceita chão andável.
+- Com uma visão computacional falsa:
+  - zumbi colado faz o bot virar e depois apertar Espaço, sem andar; zumbi a 3 tiles não impede de explorar;
+  - sala toda vista conta como lida, com a mensagem; fora do jogo normal (chegada do elevador), nada;
+  - DFS: com a porta fechada, vira, aperta Espaço e, aberta, passa reto sem Espaço; do outro lado, sem porta nova, desempilha e volta; porta para um nó já lido não é atravessada; voltando, anda até a porta de onde veio; tudo lido e sem saída dá `andar_explorado`;
+  - kits: um kit visto numa análise só é ignorado; confirmado, o bot vai até ele, aperta Espaço em cima e confere pelo contador;
+  - elevador de saída visto passa na frente de ler a sala; na frente dele, Espaço;
+  - vida 3 com kit e sem zumbi: H; com zumbi a 3 tiles, não.
+- No jogo de verdade (seed 42, sem janela, análise síncrona): B liga o bot e a C. Em até 120 s de jogo, ele lê a sala inicial inteira (todos os tiles de chão do retângulo) antes de sair dela, atravessa portas, lê pelo menos 2 nós e entra no elevador de saída, sem morrer. B desliga. Leva ~30 s.
+
+### `tools/bot_eval.py` (medição, não é teste unitário)
+Roda o bot sem janela em várias seeds e mostra, por seed, o andar alcançado, o tempo de jogo, as salas visitadas, kits, curas, golpes, mortes e o estado final. `--log` mostra os eventos do bot.
+
+```bash
+venv\Scripts\python.exe tools/bot_eval.py                      # seeds 0..5, 42 e hospital
+venv\Scripts\python.exe tools/bot_eval.py 7 9 --tempo 300 --log
+venv\Scripts\python.exe tools/bot_eval.py 42 --andares 3       # três elevadores seguidos
+```
 
 ### `tests/test_recorder.py`
 - Grava 20 quadros e um evento: o `.jsonl` tem o evento inicial, o tempo certo e o nome sem espaço; o `.mp4` abre no OpenCV com o tamanho da superfície. O teste é pulado sem OpenCV.
@@ -156,4 +172,4 @@ venv\Scripts\python.exe tools/cv_train.py          # ~2 min, grava models/zumbi_
 venv\Scripts\python.exe main.py 42
 ```
 
-Confira: atacar com Espaço nas 4 direções (zumbis piscando, números de dano, barra de vida, zumbi afundando ao morrer, contador de abatidos), zumbis saindo do chão ao entrar numa sala e vagando sem atravessar o personagem, nascer no canto superior esquerdo, Espaço abrindo/fechando portas, movimento alinhado ao grid, corrida e barra de estamina, névoa suave e luz tremulando, sombras, personagem semitransparente atrás de porta, zoom suave pela roda do mouse (1x a 2x), R/G/V, C com os zumbis marcados de vermelho suave (HUD com `CV: N tiles · X ms`), e `main.py --bot 42`: o bot luta e anda até "Sala lida", e o vídeo e o log aparecem em `gravacoes/`.
+Confira: atacar com Espaço nas 4 direções (zumbis piscando, números de dano, barra de vida, zumbi afundando ao morrer, contador de abatidos), zumbis saindo do chão ao entrar numa sala e vagando sem atravessar o personagem, nascer no canto superior esquerdo, Espaço abrindo/fechando portas, movimento alinhado ao grid, corrida e barra de estamina, névoa suave e luz tremulando, sombras, personagem semitransparente atrás de porta, zoom suave pela roda do mouse (1x a 2x), R/G/V, C com os zumbis marcados de vermelho suave (HUD com `CV: N tiles · X ms`), e `main.py --bot 42`: o bot luta, lê as salas, abre portas, volta, pega kits e entra no elevador de saída, e o vídeo e o log aparecem em `gravacoes/`.
