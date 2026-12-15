@@ -412,7 +412,7 @@ Tudo isso vai para o log da gravação.
 
 O bot zera o estado num andar novo, e espera durante a chegada e a saída do elevador e no game over.
 
-Em 10 seeds medidas com `tools/bot_eval.py` (0 a 5, 7, 9, 42 e "hospital"), o bot achou e pegou o elevador de saída em **todas**, em 39 a 141 s de jogo, visitando de 4 a 12 salas, pegando de 1 a 4 kits e sem levar nenhum golpe.
+Em 18 seeds medidas com `tools/bot_eval.py` (0 a 5, 7, 9 a 17, 42 e "hospital"), o bot achou e pegou o elevador de saída em **todas**, em 39 a 212 s de jogo, visitando de 4 a 12 salas, pegando até 4 kits e levando um golpe no total. Em 3 andares seguidos, as seeds 21 e "hospital" chegaram ao andar 4 sem levar golpe.
 
 ## Gravação da tela — F9 (`recorder.py`, `main.py`)
 

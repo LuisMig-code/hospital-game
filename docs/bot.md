@@ -540,7 +540,7 @@ Estado interno do `RoomBot` (útil ao depurar):
 - o grafo (travessia das portas, elevadores) e a DFS com uma visão computacional falsa: abre e atravessa, não atravessa para nó visitado, volta pela pilha, termina sem saída; kits confirmados, elevador com prioridade, cura;
 - no jogo de verdade (seed 42, sem janela, análise síncrona com `cv_sync`): lê a sala inicial inteira antes de sair, atravessa portas e entra no elevador de saída em até 120 s de jogo, sem morrer.
 
-`tools/bot_eval.py` em 10 seeds (0 a 5, 7, 9, 42 e "hospital"):
+`tools/bot_eval.py` em 18 seeds (0 a 5, 7, 9 a 17, 42 e "hospital"):
 
 | seed | tempo de jogo | salas visitadas | kits pegos | golpes |
 |---|---|---|---|---|
@@ -552,10 +552,18 @@ Estado interno do `RoomBot` (útil ao depurar):
 | 5 | 141 s | 12/12 | 4 | 0 |
 | 7 | 113 s | 10/11 | 3 | 0 |
 | 9 | 78 s | 7/10 | 2 | 0 |
+| 10 | 68 s | 8/13 | 3 | 0 |
+| 11 | 150 s | 11/12 | 3 | 0 |
+| 12 | 48 s | 6/13 | 3 | 0 |
+| 13 | 74 s | 8/9 | 1 | 1 |
+| 14 | 75 s | 8/11 | 0 | 0 |
+| 15 | 62 s | 7/12 | 1 | 0 |
+| 16 | 212 s | 10/13 | 3 | 0 |
+| 17 | 89 s | 8/9 | 4 | 0 |
 | 42 | 39 s | 4/9 | 1 | 0 |
 | hospital | 109 s | 9/12 | 2 | 0 |
 
-Todas pegaram o elevador de saída. Antes do filtro de kits, a seed 42 levava 50 s, porque o bot perdia tempo indo atrás de kits falsos.
+Todas pegaram o elevador de saída, em 39 a 212 s de jogo, com um golpe levado no total (seed 13). Em 3 andares seguidos (`--andares 3`), as seeds 21 e "hospital" chegaram ao andar 4 em 221 s e 260 s de jogo, sem levar golpe (a "hospital" juntou 10 kits no caminho). Antes do filtro de kits, a seed 42 levava 50 s, porque o bot perdia tempo indo atrás de kits falsos.
 
 ## Limitações e próximos passos
 

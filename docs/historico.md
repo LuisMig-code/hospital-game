@@ -15,7 +15,7 @@ Registro do que foi implementado em cada etapa, da mais recente para a mais anti
 - Com vida ≤ 4, kit guardado e nenhum zumbi a até 5 tiles, usa o kit (**H**).
 - **Elevador de saída** visto pela visão, com caminho: prioridade máxima. O bot separa a chegada (acima de onde nasceu) da saída, vai até a frente e aperta Espaço; no caminho só luta com zumbi colado. No andar novo, recomeça.
 - Na tela: X nas portas já resolvidas e contorno na porta da travessia. O HUD mostra o estado (`explorando lidos/total · salas n`, `abrindo porta`, `voltando (n)`, `pegando kit`, `indo ao elevador`...). Eventos novos no log: `porta`, `atravessou`, `voltando`, `voltou`, `kit`, `cura`, `elevador`, `reserva` e `andar_explorado`.
-- Novo `tools/bot_eval.py`: roda o bot sem janela em várias seeds e mostra o andar alcançado, o tempo, as salas, os kits e os golpes. Em 10 seeds, o bot pegou o elevador em todas, sem levar golpe.
+- Novo `tools/bot_eval.py`: roda o bot sem janela em várias seeds e mostra o andar alcançado, o tempo, as salas, os kits e os golpes. Em 18 seeds, o bot pegou o elevador em todas (um golpe levado no total); em 3 andares seguidos, duas seeds chegaram ao andar 4.
 - Constantes novas `BOT_ELEVATOR_ENGAGE`, `BOT_HEAL_HP`, `BOT_KIT_CONFIRM`, `BOT_PICKUP_TRIES`, `BOT_EXIT_TRIES`, `BOT_DOOR_TRIES` e `BOT_DOOR_COOLDOWN`. Novos testes do grafo, da DFS, dos kits, do elevador e da cura; o teste de integração agora vai até o elevador.
 - Corrigido: o desenho do bot quebrava o jogo quando ele ficava sem caminho.
 
