@@ -54,7 +54,7 @@ Salas temáticas: cada sala é uma Recepção, Enfermaria, Emergência, Centro c
 
 Vida: o personagem tem **10**; zumbis a até 5 tiles vão atrás dele e cada golpe tira **2** e o empurra para longe do zumbi. Zumbi que sobrevive a um golpe da faca também é lançado 1 tile para longe. Vida 0 é **game over** e a mesma dungeon recomeça.
 
-Bot: com **B** (ou `--bot`) o jogo joga sozinho, andar por andar. Como ele decide cada passo está em [bot.md](bot.md); `tools/bot_eval.py` mede o bot em várias seeds.
+Bot: com **B** (ou `--bot`) o jogo joga sozinho, andar por andar. Como ele decide cada passo está em [bot.md](bot.md); `tools/bot_eval.py` mede o bot em várias seeds e `tools/bot_stuck.py` procura travamentos.
 
 ## Estrutura de pastas
 
@@ -79,6 +79,7 @@ tools/cv_dataset.py  gera os dados de treino da visão (quadros do jogo + rótul
 tools/cv_train.py    treina e avalia o classificador e grava models/zumbi_tiles.npz
 tools/export_frames.py   exporta os recortes em PNG para conferência
 tools/bot_eval.py    mede o bot sem janela em várias seeds
+tools/bot_stuck.py   procura travamentos do bot (posição a cada 10 s); seeds em bot_seeds_travadas.json
 tests/               testes unitários (unittest)
 gravacoes/           vídeos e logs gravados (fora do git)
 assets/personagem/   sprite sheet do personagem

@@ -208,6 +208,8 @@ BOT_KIT_CONFIRM = 2             # análises que precisam ver o kit para ele cont
 BOT_EXIT_TRIES = 2              # Espaços numa frente de elevador que não entra: tenta outra
 BOT_DOOR_TRIES = 3              # Espaços numa porta que não abre: deixa para depois
 BOT_DOOR_COOLDOWN = 8.0         # segundos que uma porta sem caminho (ou travada) fica de lado
+BOT_BACK_TRIES = 3              # voltas sem caminho até desistir da porta do topo da pilha
+BOT_RETRY_ROUNDS = 3            # andar explorado sem achar a saída: rodadas de nova tentativa
 BOT_PATH_COLOR = (80, 220, 230)    # caminho planejado (ciano)
 BOT_TODO_COLOR = (255, 255, 255)   # contorno dos tiles da sala ainda não lidos
 

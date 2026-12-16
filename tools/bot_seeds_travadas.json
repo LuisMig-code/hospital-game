@@ -1,0 +1,41 @@
+[
+ {
+  "seed": "945705",
+  "atraso": 3,
+  "t": 49.2,
+  "tile": [
+   40,
+   13
+  ],
+  "tipo": "parado",
+  "estado": "andar_explorado",
+  "fim": "bot desligado aos 65 s",
+  "causa": "ao cruzar a porta (22, 25), a visão marcou o próprio personagem como zumbi; o Espaço do ataque fechou a porta, a volta ficou sem caminho e a pilha foi descartada (gravação do jogo de 2026-12-15; não se repetiu na ferramenta)"
+ },
+ {
+  "seed": "902823",
+  "atraso": 3,
+  "t": 221.0,
+  "tile": [
+   72,
+   52
+  ],
+  "tipo": "parado",
+  "estado": "andar_explorado",
+  "fim": "TRAVOU",
+  "causa": "ao cruzar a porta (71, 52), a visão marcou o próprio personagem como zumbi; o Espaço do ataque fechou a porta, a volta ficou sem caminho e a pilha foi descartada"
+ },
+ {
+  "seed": "753909",
+  "atraso": 3,
+  "t": 50.8,
+  "tile": [
+   31,
+   18
+  ],
+  "tipo": "parado",
+  "estado": "andar_explorado",
+  "fim": "TRAVOU",
+  "causa": "ao cruzar a porta (26, 18), a visão marcou o próprio personagem como zumbi; o Espaço do ataque fechou a porta, a volta ficou sem caminho e a pilha foi descartada"
+ }
+]

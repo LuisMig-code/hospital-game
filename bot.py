@@ -116,11 +116,18 @@ def frontier(region, explored):
     return out
 
 
-def find_path(dungeon, explored, start, is_goal, blocked=frozenset(), limit=4000):
+def closed_door(dungeon, tile):
+    """O tile é de uma porta que está fechada?"""
+    door = dungeon.door_at.get(tile)
+    return door is not None and not door.open
+
+
+def find_path(dungeon, explored, start, is_goal, blocked=frozenset(), limit=4000, doors=False):
     """Caminho mais curto (8 direções, sem cortar quina) de `start` até o
     primeiro tile em que `is_goal(tile)` é verdade, só por tiles descobertos
     e andáveis fora de `blocked`. Devolve a lista de tiles (sem `start`;
-    vazia se `start` já é objetivo) ou None se não há caminho."""
+    vazia se `start` já é objetivo) ou None se não há caminho. Com `doors`,
+    também passa (só reto) por portas fechadas: quem anda precisa abri-las."""
     if is_goal(start):
         return []
     came = {start: None}
@@ -131,7 +138,10 @@ def find_path(dungeon, explored, start, is_goal, blocked=frozenset(), limit=4000
             n = (cur[0] + move[0], cur[1] + move[1])
             if n in came or n in blocked or n not in explored:
                 continue
-            if not can_step(dungeon, cur, move):
+            if doors and (closed_door(dungeon, n) or closed_door(dungeon, cur)):
+                if (move[0] and move[1]) or not (closed_door(dungeon, n) or dungeon.is_walkable(*n)):
+                    continue
+            elif not can_step(dungeon, cur, move):
                 continue
             came[n] = cur
             if is_goal(n):
@@ -275,6 +285,7 @@ class RoomBot:
         self.covered = set()            # tiles visíveis numa análise da visão computacional
         self.cv_count = None            # última análise já contada
         self.zombies = set()            # zumbis da última análise
+        self.zombies_before = set()     # ... e da anterior (confirma antes de atacar junto de uma porta)
         self.found = {"porta": set(), "elevador": set(), "kit": set()}   # acumulado (não se mexem)
         self.region, self.targets = set(), set()
         self.path, self.goal = [], None
@@ -284,6 +295,8 @@ class RoomBot:
         self.stuck = {}                 # tile -> até quando evitar
         self.base, self.base_since = None, 0.0
         self.attacks = {}               # tile do zumbi -> golpes seguidos sem ele chegar
+        self.door_hit = None            # (porta, aberta?, zumbi) antes de um golpe junto de uma porta
+        self.presses = {}               # porta fechada no caminho -> Espaços seguidos
         self.ignore = {}                # tile do zumbi -> até quando ignorar
         self.done_regions = set()       # salas já anunciadas como lidas
         self.last_goal_logged = None
@@ -295,6 +308,8 @@ class RoomBot:
         self.door_cool = {}             # porta -> até quando deixar de lado
         self.crossing = None            # travessia em curso
         self.back = None                # volta em curso (porta tirada da pilha)
+        self.back_wait = 0.0            # volta sem caminho: até quando esperar para tentar de novo
+        self.rounds = 0                 # rodadas de nova tentativa já feitas (andar sem saída achada)
         self.map_doors = False          # reserva: portas da tela que a visão não marcou
         self.finished_logged = False
         # kits, cura, elevador
@@ -315,9 +330,13 @@ class RoomBot:
             return False
         self.cv_count = game.cv_count
         self.covered |= game.cv_seen
-        self.zombies = set(game.cv_found.get("zumbi", ()))
+        # a visão às vezes marca o próprio personagem como zumbi: tira os tiles em que
+        # ele estava quando o quadro foi capturado (o resultado chega alguns quadros depois)
+        self.zombies_before = self.zombies
+        self.zombies = set(game.cv_found.get("zumbi", ())) - game.cv_me
         for c in self.found:
             self.found[c] |= set(game.cv_found.get(c, ()))
+        self.found["elevador"] -= set(game.dungeon.door_at)   # porta confundida com elevador
         now = set(game.cv_found.get("kit", ()))
         for k in self.found["kit"]:                      # kit de verdade aparece em várias análises
             if k in now:
@@ -400,7 +419,11 @@ class RoomBot:
         d = game.dungeon
         c = self.crossing
         if c and c["started"] and here not in d.door_at and here not in c["parent"]:
-            self._crossed(here)
+            if here in room_region(d, game.vision.explored, beyond_door(d, c["A"], c["dir"])):
+                self._crossed(here)
+            else:                                        # saiu do nó por outro lado (foi a um elevador):
+                self.crossing = None                     # a porta continua por resolver
+                self.log({"evento": "porta", "resultado": "interrompida", "porta": list(c["key"])})
         if here not in d.door_at:
             # 4. ler o nó onde está
             out = self._explore(game, here, new)
@@ -414,15 +437,18 @@ class RoomBot:
         return self._dfs(game, here, new)
 
     # -------------------------------------------------------------- andar
-    def _go(self, game, here, goal, key, new):
+    def _go(self, game, here, goal, key, new, doors=False):
         """Anda até um tile em que `goal(tile)`. Devolve o BotInput do passo,
         None se já está num objetivo ou NOPATH se não há caminho. O caminho é
-        refeito a cada tile, a cada análise e quando o destino muda."""
+        refeito a cada tile, a cada análise e quando o destino muda. Com
+        `doors`, sem outro caminho, passa por portas fechadas e as abre."""
         if key != self._go_key or new or self._planned_from != here or not self.path:
             d, explored = game.dungeon, game.vision.explored
             path = find_path(d, explored, here, goal, set(self.zombies) | set(self.stuck))
             if path is None:                             # tenta sem os zumbis no caminho
                 path = find_path(d, explored, here, goal, set(self.stuck))
+            if path is None and doors:                   # uma porta se fechou no caminho: reabre
+                path = find_path(d, explored, here, goal, set(self.stuck), doors=True)
             self.path, self._go_key, self._planned_from = path, key, here
             self.goal = path[-1] if path else None
             if self.goal != self.last_goal_logged:
@@ -441,11 +467,44 @@ class RoomBot:
             self.base_since = self.time
             self._go_key = None
         step = (self.path[0][0] - here[0], self.path[0][1] - here[1])
+        if closed_door(game.dungeon, self.path[0]):
+            return self._reopen(game, here, self.path[0], step)
+        self.presses.clear()
         return BotInput(keys=step_keys(step))
+
+    def _press_door(self, game, step):
+        """Porta fechada à frente: para, vira para ela e só então aperta Espaço."""
+        p, name = game.player, DIR_NAME[step]
+        if p.target is not None:                         # no meio do passo: para antes
+            return BotInput()
+        if p.facing != name:                             # parado: só vira
+            return BotInput(keys=Keys({FACING_KEY[name]: True}))
+        return BotInput(space=True)
+
+    def _reopen(self, game, here, tile, step):
+        """Abre uma porta fechada que está no caminho."""
+        out = self._press_door(game, step)
+        if out.space:
+            key = min(game.dungeon.door_at[tile].tiles)
+            n = self.presses[key] = self.presses.get(key, 0) + 1
+            if n > S.BOT_DOOR_TRIES:                     # não abre: evita por um tempo
+                self.presses[key] = 0
+                self.stuck[tile] = self.time + S.BOT_STUCK_FORGET
+                self._go_key = None
+                return BotInput()
+            self.log({"evento": "porta", "resultado": "reabrindo", "porta": list(key), "tile": list(here)})
+        return out
 
     def _check_tries(self, game):
         """Confere o resultado do último Espaço num kit ou no elevador."""
         p = game.player
+        if self.door_hit is not None:
+            door, was_open, zombie = self.door_hit
+            self.door_hit = None
+            if door.open != was_open:                    # mexeu na porta em vez de atacar: não havia zumbi colado
+                self.ignore[zombie] = self.time + S.BOT_IGNORE_TIME
+                self.log({"evento": "zumbi_falso", "zumbi": list(zombie), "porta": list(min(door.tiles)),
+                          "aberta": door.open})
         if self.kit_try is not None:
             tile, before = self.kit_try
             self.kit_try = None
@@ -472,11 +531,12 @@ class RoomBot:
             return BotInput()
         if p.facing != d:                                # parado: apertar outra direção só vira
             return BotInput(keys=Keys({FACING_KEY[d]: True}))
+        # sem zumbi colado de verdade, o Espaço abre/fecha a porta da frente (ou de baixo)
+        dx, dy = DIRS[p.facing]
+        door_at = game.dungeon.door_at
+        door = door_at.get((p.tile[0] + dx, p.tile[1] + dy)) or door_at.get(p.tile)
         if chebyshev(zombie, p.tile) > 1:
             # longe: o Espaço abriria a porta ou entraria no elevador em vez de atacar
-            dx, dy = DIRS[p.facing]
-            front = (p.tile[0] + dx, p.tile[1] + dy)
-            door = front in game.dungeon.door_at or p.tile in game.dungeon.door_at
             lift = (p.tile[0], p.tile[1] - 1) in self.found["elevador"]
             if door or lift:
                 return BotInput()                        # espera o zumbi chegar
@@ -485,6 +545,10 @@ class RoomBot:
             if n > S.BOT_MAX_FAR_ATTACKS:                # não chega (preso atrás de algo): deixa
                 self.ignore[zombie] = self.time + S.BOT_IGNORE_TIME
                 self.log({"evento": "ignora_zumbi", "zumbi": list(zombie)})
+        elif door:
+            if not any(chebyshev(z, zombie) <= 1 for z in self.zombies_before):
+                return BotInput()                        # visto uma vez só: espera a próxima análise confirmar
+            self.door_hit = (door, door.open, zombie)
         self.log({"evento": "ataque", "tile": list(p.tile), "direcao": d, "zumbi": list(zombie),
                   "dano_esperado": dmg, "vida": p.hp})
         return BotInput(space=True)
@@ -503,7 +567,7 @@ class RoomBot:
         if not fronts:
             self.exit_target = None
             return None
-        out = self._go(game, here, lambda t: t in fronts, "elevador", new)
+        out = self._go(game, here, lambda t: t in fronts, "elevador", new, doors=True)
         if out is NOPATH:                                # à vista, mas sem caminho conhecido ainda
             self.exit_target = None
             return None
@@ -512,6 +576,8 @@ class RoomBot:
             return out
         if game.player.target is not None:
             return BotInput()
+        if game.player.facing != "up":                   # de frente para ele: o Espaço não pega uma porta ao lado
+            return BotInput(keys=Keys({FACING_KEY["up"]: True}))
         self.exit_try = here
         self.log({"evento": "elevador", "resultado": "tentativa", "tile": list(here)})
         return BotInput(space=True)
@@ -591,18 +657,28 @@ class RoomBot:
             return BotInput() if out in (None, NOPATH) else out
         if self._choose_door(game, here, self.region):  # porta nova colada no nó
             return self._cross(game, here, new)
-        if self.stack:                                   # nó sem porta nova: volta
+        if self.stack and self.time >= self.back_wait:   # nó sem porta nova: volta
             self.back = self.stack.pop()
             self.state = VOLTANDO
             self.log({"evento": "voltando", "tile": list(here), "porta": list(self.back["key"]),
                       "pilha": len(self.stack)})
             return self._go_back(game, here, new)
-        # pilha vazia: alguma porta pendente em qualquer nó já lido
+        # pilha vazia (ou volta em espera): alguma porta pendente em qualquer nó já lido
         if self._choose_door(game, here, self.read_tiles):
             return self._cross(game, here, new)
+        if self.stack:
+            self.state = VOLTANDO
+            return BotInput()
         if not self.map_doors:                           # reserva: portas que a visão não marcou
             self.map_doors = True
             self.log({"evento": "reserva", "tile": list(here)})
+            return BotInput()
+        if self.rounds < S.BOT_RETRY_ROUNDS:             # a saída existe: algo foi dado como perdido cedo demais
+            self.rounds += 1
+            for lost in (self.tried, self.door_cool, self.unreachable, self.stuck, self.exit_bad, self.exit_tries):
+                lost.clear()
+            self._go_key = None
+            self.log({"evento": "nova_rodada", "n": self.rounds, "tile": list(here)})
             return BotInput()
         self.state = ANDAR_EXPLORADO
         self.path, self.goal = [], None
@@ -643,6 +719,8 @@ class RoomBot:
         if not cands:
             return False
         path = find_path(d, game.vision.explored, here, lambda t: t in cands, set(self.stuck))
+        if path is None:                                 # só passando por uma porta que se fechou
+            path = find_path(d, game.vision.explored, here, lambda t: t in cands, set(self.stuck), doors=True)
         if path is None:
             for _, key in cands.values():
                 self.door_cool[key] = self.time + S.BOT_DOOR_COOLDOWN
@@ -659,13 +737,13 @@ class RoomBot:
 
     def _cross(self, game, here, new):
         """Atravessa a porta: vai até A, vira, abre (Espaço) e passa reto."""
-        c, d, p = self.crossing, game.dungeon, game.player
+        c, d = self.crossing, game.dungeon
         self.state = PORTA
         a, (dx, dy) = c["A"], c["dir"]
         k = max(abs(here[0] - a[0]), abs(here[1] - a[1]))
         on_line = here == a or (here in d.door_at and here == (a[0] + dx * k, a[1] + dy * k))
         if not on_line:
-            out = self._go(game, here, lambda t: t == a, ("porta", c["key"]), new)
+            out = self._go(game, here, lambda t: t == a, ("porta", c["key"]), new, doors=True)
             if out is NOPATH:
                 self._drop_crossing("sem_caminho")
                 return BotInput()
@@ -675,17 +753,15 @@ class RoomBot:
         nxt = (here[0] + dx, here[1] + dy)
         door = d.door_at.get(nxt)
         if door is not None and not door.open:
-            if p.target is not None:                     # no meio do passo: para antes
-                return BotInput()
-            name = DIR_NAME[(dx, dy)]
-            if p.facing != name:                         # parado: só vira
-                return BotInput(keys=Keys({FACING_KEY[name]: True}))
+            out = self._press_door(game, (dx, dy))
+            if not out.space:
+                return out
             c["presses"] += 1
             if c["presses"] > S.BOT_DOOR_TRIES:
                 self._drop_crossing("nao_abriu")
                 return BotInput()
             self.log({"evento": "porta", "resultado": "abrindo", "porta": list(c["key"]), "tile": list(here)})
-            return BotInput(space=True)
+            return out
         if here == a and beyond_door(d, a, (dx, dy)) in self.read_tiles:
             self.tried.add(c["key"])
             self.log({"evento": "porta", "resultado": "ja_visitada", "porta": list(c["key"])})
@@ -718,10 +794,14 @@ class RoomBot:
             self.back = None
             self.log({"evento": "voltou", "tile": list(here), "pilha": len(self.stack)})
             return BotInput()
-        out = self._go(game, here, lambda t: t == b["A"], ("volta", b["key"]), new)
-        if out is NOPATH:
+        out = self._go(game, here, lambda t: t == b["A"], ("volta", b["key"]), new, doors=True)
+        if out is NOPATH:                                # fica na pilha: tenta de novo quando `stuck` vencer
             self.back = None
-            self.log({"evento": "voltando", "resultado": "sem_caminho", "porta": list(b["key"])})
+            b["fails"] = b.get("fails", 0) + 1
+            if b["fails"] < S.BOT_BACK_TRIES:
+                self.stack.append(b)
+                self.back_wait = self.time + S.BOT_STUCK_FORGET
+            self.log({"evento": "voltando", "resultado": "sem_caminho", "porta": list(b["key"]), "vez": b["fails"]})
             return BotInput()
         return out or BotInput()
 

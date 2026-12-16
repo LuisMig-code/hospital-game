@@ -133,8 +133,14 @@ venv\Scripts\python.exe tools/cv_train.py          # ~2 min, grava models/zumbi_
   - sala toda vista conta como lida, com a mensagem; fora do jogo normal (chegada do elevador), nada;
   - DFS: com a porta fechada, vira, aperta Espaço e, aberta, passa reto sem Espaço; do outro lado, sem porta nova, desempilha e volta; porta para um nó já lido não é atravessada; voltando, anda até a porta de onde veio; tudo lido e sem saída dá `andar_explorado`;
   - kits: um kit visto numa análise só é ignorado; confirmado, o bot vai até ele, aperta Espaço em cima e confere pelo contador;
-  - elevador de saída visto passa na frente de ler a sala; na frente dele, Espaço;
+  - elevador de saída visto passa na frente de ler a sala; na frente dele, vira para cima e Espaço;
   - vida 3 com kit e sem zumbi: H; com zumbi a 3 tiles, não.
+- Travamentos (um teste por causa, ver [bot.md](bot.md#travamentos-causas-e-correções)):
+  - zumbi marcado no tile do próprio personagem não vira ataque; junto de uma porta, só ataca na segunda análise; se o Espaço mexeu na porta, o zumbi é ignorado;
+  - porta fechada na volta é reaberta, e a volta sem caminho fica na pilha;
+  - o caminho por porta fechada é reto; uma nova rodada solta as portas dadas como resolvidas; elevador marcado numa porta é ignorado;
+  - travessia largada no meio para ir a um elevador não conta como porta atravessada.
+- A regra dos 10 s de `tools/bot_stuck.py`: parado, em círculo e andando.
 - No jogo de verdade (seed 42, sem janela, análise síncrona): B liga o bot e a C. Em até 120 s de jogo, ele lê a sala inicial inteira (todos os tiles de chão do retângulo) antes de sair dela, atravessa portas, lê pelo menos 2 nós e entra no elevador de saída, sem morrer. B desliga. Leva ~30 s.
 
 ### `tools/bot_eval.py` (medição, não é teste unitário)
@@ -145,6 +151,19 @@ venv\Scripts\python.exe tools/bot_eval.py                      # seeds 0..5, 42 
 venv\Scripts\python.exe tools/bot_eval.py 7 9 --tempo 300 --log
 venv\Scripts\python.exe tools/bot_eval.py 42 --andares 3       # três elevadores seguidos
 ```
+
+### `tools/bot_stuck.py` (procura travamentos, não é teste unitário)
+Um andar por seed, a 60 quadros/s e com a análise chegando alguns quadros depois da captura, como no jogo. A cada 10 s de jogo, compara o tile do personagem com o da amostra anterior:
+- `parado`: não saiu do tile; `em_circulo`: andou e estava no mesmo tile (pode ser coincidência, se ele só passou de novo por ali);
+- 3 amostras iguais seguidas (30 s) = `TRAVOU`, e a seed termina.
+
+```bash
+venv\Scripts\python.exe tools/bot_stuck.py --n 10        # 10 seeds sorteadas (5 de cada vez)
+venv\Scripts\python.exe tools/bot_stuck.py 945705 --log  # uma seed, com os eventos
+venv\Scripts\python.exe tools/bot_stuck.py --salvas      # as que já travaram
+```
+
+Cada parada grava em `gravacoes/travamentos/` (fora do git) um `.json`, com o estado do bot, o estado real em volta e os eventos dos últimos 30 s, e um `.png` da tela. As seeds com parada ficam em `tools/bot_seeds_travadas.json`, com a causa escrita à mão depois do diagnóstico. `--atraso N` muda o atraso da análise (padrão 3 quadros).
 
 ### `tests/test_recorder.py`
 - Grava 20 quadros e um evento: o `.jsonl` tem o evento inicial, o tempo certo e o nome sem espaço; o `.mp4` abre no OpenCV com o tamanho da superfície. O teste é pulado sem OpenCV.

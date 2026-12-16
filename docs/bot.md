@@ -32,7 +32,8 @@ Etapa atual: **jogar o andar**. O bot lê cada sala, pega os kits, atravessa as 
 17. [Gravação e log](#gravação-e-log)
 18. [Referência das funções](#referência-das-funções-botpy)
 19. [Testes e resultados](#testes-e-resultados)
-20. [Limitações e próximos passos](#limitações-e-próximos-passos)
+20. [Travamentos: causas e correções](#travamentos-causas-e-correções)
+21. [Limitações e próximos passos](#limitações-e-próximos-passos)
 
 ## Como usar
 
@@ -237,7 +238,8 @@ ao terminar de ler o nó atual (e pegar os kits dele):
     senão:
         procura porta não resolvida colada em qualquer nó já lido
         se não há: liga a reserva (portas da tela que a visão não marcou)
-        se nem assim: andar_explorado (para)
+        se nem assim: nova rodada (até 3), esquecendo o que foi dado como perdido
+        depois das rodadas: andar_explorado (para)
 ```
 
 Uma porta fica **resolvida** (`tried`, guardada pelo menor tile dela) quando:
@@ -259,17 +261,21 @@ Uma porta sem caminho, que não abre depois de `BOT_DOOR_TRIES` Espaços ou em q
 2. **Em A, parado**: se a porta à frente está **fechada**, vira para ela (parado, apertar a direção só vira) e aperta **Espaço**, que abre. Uma porta **aberta** nunca recebe Espaço, porque isso a fecharia.
 3. Com a porta aberta, se o lado de lá já é um nó visitado, a porta fica resolvida e o bot não atravessa.
 4. **Passar reto**: segura a tecla da direção. A tecla segurada emenda os passos. Se houver outra porta fechada logo depois, o bot para, vira e abre essa também.
-5. **Chegou**: o personagem está fora da região de A e fora de qualquer porta. A porta vai para `tried` e para a **pilha** (evento `atravessou`), e o bot começa a ler o nó novo.
+5. **Chegou**: o personagem está no nó do outro lado (a região de `beyond_door`), fora de qualquer porta. Se saiu da região de A por outro caminho, porque foi a um elevador, a travessia é `interrompida` e a porta continua por resolver. A porta vai para `tried` e para a **pilha** (evento `atravessou`), e o bot começa a ler o nó novo.
 
 ### Voltar (backtracking)
 
-Sem porta nova no nó, o bot desempilha a porta do topo (evento `voltando`) e anda até o A dela pelo BFS, passando pela porta que já está aberta. Ao pisar em qualquer tile da região de onde veio, a volta termina (evento `voltou`) e a DFS continua dali: o nó já está lido, então ele vai direto para a próxima porta dele.
+Sem porta nova no nó, o bot desempilha a porta do topo (evento `voltando`) e anda até o A dela pelo BFS, passando pela porta que já está aberta. Se ela (ou outra no caminho) se fechou, o bot a **reabre**: vira e aperta Espaço. Ao pisar em qualquer tile da região de onde veio, a volta termina (evento `voltou`) e a DFS continua dali: o nó já está lido, então ele vai direto para a próxima porta dele.
+
+Sem caminho para voltar, a porta **continua na pilha** e o bot tenta de novo depois de `BOT_STUCK_FORGET` (3 s), o tempo de vencerem os tiles evitados. Só depois de `BOT_BACK_TRIES` (3) vezes ela é largada.
 
 O HUD mostra `voltando (n)`, com `n` = profundidade da pilha.
 
 ### Fim sem saída
 
-Com a pilha vazia e sem porta pendente em nenhum nó lido, o bot liga a **reserva** uma vez (evento `reserva`): as portas que apareceram na tela e a visão não marcou passam a valer. Se nem assim há porta, o estado vira `andar_explorado` e aparece "Andar explorado — N salas, saída não achada".
+Com a pilha vazia e sem porta pendente em nenhum nó lido, o bot liga a **reserva** uma vez (evento `reserva`): as portas que apareceram na tela e a visão não marcou passam a valer.
+
+Todo andar tem saída, então chegar aqui quer dizer que algo foi dado como perdido cedo demais. O bot faz até `BOT_RETRY_ROUNDS` (3) **novas rodadas** (evento `nova_rodada`): esquece as portas resolvidas e de lado, os alvos inalcançáveis, os tiles evitados e as frentes de elevador descartadas, e procura de novo. Porta entre dois nós já lidos volta a ser resolvida na hora, sem custo. Depois das rodadas, o estado vira `andar_explorado` e aparece "Andar explorado — N salas, saída não achada".
 
 ## Kits médicos e cura
 
@@ -301,7 +307,9 @@ A visão computacional marca os dois elevadores, o de chegada e o de saída, sem
 As **frentes** (`elevator_fronts`) são o chão descoberto e andável logo abaixo de cada tile do elevador. Quando há frente com caminho:
 - ir até ela passa na frente de ler salas, pegar kits e da DFS (estado `elevador`);
 - no caminho, o bot só luta com zumbi **colado** (`BOT_ELEVATOR_ENGAGE` = 1). Os que estão a 2 tiles ficam para trás;
-- na frente, parado, aperta **Espaço**. A ordem do `Game.action` é: zumbi colado → ataca; senão, na frente da saída → entra. Entrando, a fase vira `exit`, o bot espera, e no andar novo começa do zero.
+- na frente, parado, vira **para cima** e aperta **Espaço**. Sem virar, um elevador falso ao lado de uma porta faria o Espaço mexer nela. A ordem do `Game.action` é: zumbi colado → ataca; senão, na frente da saída → entra. Entrando, a fase vira `exit`, o bot espera, e no andar novo começa do zero.
+
+Tile de elevador que no mapa é porta é descartado: a visão às vezes confunde os dois.
 
 Se o Espaço não fez entrar (a visão errou o tile em um), a frente conta uma tentativa. Com `BOT_EXIT_TRIES` (2), ela é descartada e o bot tenta outra. Elevador à vista mas sem caminho conhecido não atrapalha: o bot segue a DFS até o caminho aparecer.
 
@@ -319,11 +327,16 @@ Havendo ameaça:
 
 ### Cuidados com o Espaço
 
-O Espaço segue a ordem de `Game.action`: zumbi colado → ataca; senão, elevador de saída à frente → entra; senão, kit → pega; senão, porta à frente ou embaixo → abre/fecha; senão → ataca. Com o zumbi **colado**, o ataque sempre vence. Com o zumbi **a 2 tiles**, não:
+O Espaço segue a ordem de `Game.action`: zumbi colado → ataca; senão, elevador de saída à frente → entra; senão, kit → pega; senão, porta à frente ou embaixo → abre/fecha; senão → ataca. Com o zumbi **colado**, o ataque vence, desde que o zumbi exista mesmo. Com o zumbi **a 2 tiles**, não:
 - **porta** à frente ou embaixo do personagem: o Espaço abriria/fecharia a porta;
 - **elevador** visto logo acima do personagem: o Espaço entraria no elevador.
 
 Nesses casos o bot **não aperta nada** e espera o zumbi chegar perto.
+
+Com um zumbi falso colado, o Espaço também cairia na porta. Por isso:
+- **o personagem não é zumbi.** A visão às vezes marca o próprio personagem. Cada análise leva junto os tiles em que ele estava na captura (`Game.cv_me`: o tile, o destino do passo e o tile onde está desenhado), e o bot os tira dos zumbis;
+- **porta à frente ou embaixo**: só ataca se a análise anterior também viu um zumbi ali (a até 1 tile). Custa no máximo uma análise de espera;
+- se mesmo assim o Espaço mexeu na porta, não havia zumbi: ele é ignorado por `BOT_IGNORE_TIME` (evento `zumbi_falso`).
 
 ### Zumbi que não chega
 
@@ -339,6 +352,9 @@ Cada situação que pode prender o bot tem uma saída:
 | Chegou ao objetivo mas o alvo não é lido | `at_goal`, parado no tile de onde planejou, por `BOT_STUCK_TIME` | os alvos a até `BOT_GOAL_REACH + 1` dali (ou todos, se nenhum) viram inalcançáveis | `inalcancavel` |
 | Nenhum caminho até os alvos | `find_path` devolve `None` mesmo sem desviar de zumbis | todos os alvos atuais viram inalcançáveis | `inalcancavel` |
 | Porta sem caminho, que não abre ou parado no meio da travessia | `find_path` sem caminho; `BOT_DOOR_TRIES` Espaços; `2 × BOT_STUCK_TIME` parado | a porta fica de lado por `BOT_DOOR_COOLDOWN` (8 s) | `porta` (`sem_caminho`, `nao_abriu`, `travado`) |
+| Porta que se fechou no caminho | só há caminho passando por uma porta fechada | vira para ela e abre; se não abre em `BOT_DOOR_TRIES`, evita o tile por `BOT_STUCK_FORGET` | `porta` (`reabrindo`) |
+| Volta sem caminho | `find_path` sem caminho até a porta do topo | fica na pilha; tenta de novo em `BOT_STUCK_FORGET`, até `BOT_BACK_TRIES` vezes | `voltando` (`sem_caminho`) |
+| Nada mais a explorar e sem saída | pilha vazia, sem porta, reserva já ligada | até `BOT_RETRY_ROUNDS` novas rodadas | `nova_rodada` |
 | Kit que não vem | `player.medkits` não subiu depois do Espaço | depois de `BOT_PICKUP_TRIES`, desiste do kit | `kit` (`desistiu`) |
 | Frente do elevador que não funciona | a fase não virou `exit` depois do Espaço | depois de `BOT_EXIT_TRIES`, descarta a frente | `elevador` (`frente_ruim`) |
 
@@ -440,14 +456,16 @@ Um objeto JSON por linha. Toda linha tem:
 | `decisao` | o objetivo do caminho mudou | `tile`, `estado`, `alvo`, `faltam` (alvos), `sala` (tamanho da região) |
 | `ataque` | Espaço em combate | `tile`, `direcao`, `zumbi`, `dano_esperado`, `vida` |
 | `ignora_zumbi` | zumbi a 2 que não chega | `zumbi` |
+| `zumbi_falso` | o Espaço do golpe mexeu numa porta | `zumbi`, `porta`, `aberta` |
 | `travado` | parado com caminho | `tile`, `evita` |
 | `inalcancavel` | desistiu de alvos | `tiles` |
 | `sala_lida` | nó lido | `tiles`, `inalcancaveis`, `salas_lidas`, `portas`, `elevadores`, `kits`, `zumbis` |
-| `porta` | DFS escolheu, abriu ou largou uma porta | `resultado` (`escolhida`, `abrindo`, `ja_visitada`, `sem_caminho`, `nao_abriu`, `travado`), `porta` (menor tile), `lado`, `direcao` |
+| `porta` | DFS escolheu, abriu ou largou uma porta | `resultado` (`escolhida`, `abrindo`, `reabrindo`, `ja_visitada`, `sem_caminho`, `nao_abriu`, `travado`, `interrompida`), `porta` (menor tile), `lado`, `direcao` |
 | `atravessou` | chegou do outro lado | `porta`, `tile`, `pilha` (profundidade) |
-| `voltando` | desempilhou uma porta para voltar | `tile`, `porta`, `pilha` (ou `resultado: sem_caminho`) |
+| `voltando` | desempilhou uma porta para voltar | `tile`, `porta`, `pilha` (ou `resultado: sem_caminho` e `vez`) |
 | `voltou` | chegou ao nó de onde veio | `tile`, `pilha` |
 | `reserva` | pilha vazia sem porta: passa a usar as portas que a visão não marcou | `tile` |
+| `nova_rodada` | esquece o que deu como perdido e tenta de novo | `n`, `tile` |
 | `andar_explorado` | nada mais a explorar e sem saída | `salas_lidas`, `portas` |
 | `kit` | resultado de pegar um kit | `resultado` (`pego`, `desistiu`, `sem_caminho`), `tile` ou `tiles` |
 | `cura` | apertou H | `tile`, `vida`, `kits` |
@@ -486,7 +504,8 @@ As funções de cima não dependem de janela (só das constantes de teclas do py
 | `BotInput` | `keys`, `space`, `heal` | o que o bot aperta no quadro |
 | `room_region(dungeon, explored, start)` | → `set` de tiles | flood fill 4 direções: chão descoberto, sem portas |
 | `frontier(region, explored)` | → `set` | vizinhos não descobertos da região |
-| `find_path(dungeon, explored, start, is_goal, blocked, limit)` | → `list` / `[]` / `None` | BFS 8 direções sem cortar quina |
+| `closed_door(dungeon, tile)` | → `bool` | o tile é de uma porta fechada |
+| `find_path(dungeon, explored, start, is_goal, blocked, limit, doors)` | → `list` / `[]` / `None` | BFS 8 direções sem cortar quina; com `doors`, passa reto por portas fechadas |
 | `attack_direction(player, zombie, facing)` | → `(direção, dano)` | golpe de maior dano; empate fica na direção atual |
 | `sees(dungeon, a, b)` | → `bool` | linha de visão (regra do `fov`) |
 | `view_goal(dungeon, targets, reach)` | → função `goal(tile)` | perto de um alvo **e** vendo-o |
@@ -503,7 +522,7 @@ As funções de cima não dependem de janela (só das constantes de teclas do py
 | `RoomBot.progress()` | → `(lidos, total)` | para o HUD |
 | `RoomBot.label()` | → `str` | texto do estado no HUD |
 | `RoomBot.kits_confirmed()` | → `set` | kits vistos em análises suficientes |
-| `RoomBot._go(game, here, goal, key, new)` | → `BotInput` / `None` (chegou) / `NOPATH` | anda até um objetivo; usado por ler, kits, portas, volta e elevador |
+| `RoomBot._go(game, here, goal, key, new, doors)` | → `BotInput` / `None` (chegou) / `NOPATH` | anda até um objetivo; usado por ler, kits, portas, volta e elevador |
 | `RoomBot._dfs`, `_choose_door`, `_cross`, `_go_back` | → `BotInput` | busca em profundidade: escolher, atravessar e voltar |
 
 Estado interno do `RoomBot` (útil ao depurar):
@@ -514,7 +533,7 @@ Estado interno do `RoomBot` (útil ao depurar):
 | `start`, `arrival_wall` | onde o personagem saiu do elevador; a parede do elevador de chegada |
 | `covered` | tiles já lidos pela visão computacional |
 | `cv_count` | última análise já contada |
-| `zombies` | zumbis da última análise |
+| `zombies`, `zombies_before` | zumbis da última análise e da anterior |
 | `found` | portas, elevadores e kits acumulados |
 | `region`, `targets` | sala atual e alvos que faltam |
 | `path`, `goal` | caminho e objetivo |
@@ -528,6 +547,8 @@ Estado interno do `RoomBot` (útil ao depurar):
 | `stack` | pilha da DFS: uma porta por travessia (`A`, `dir`, `key`, `parent`) |
 | `tried`, `door_cool` | portas resolvidas; portas de lado até um instante |
 | `crossing`, `back` | travessia em curso; volta em curso |
+| `door_hit`, `presses` | golpe junto de uma porta, a conferir; Espaços por porta reaberta |
+| `back_wait`, `rounds` | até quando esperar para voltar de novo; novas rodadas feitas |
 | `map_doors` | reserva ligada (portas da tela que a visão não marcou) |
 | `kit_seen`, `kits_done`, `kit_tries` | contagem visto/não visto por kit; kits pegos ou largados; tentativas |
 | `exit_seen`, `exit_bad`, `exit_tries`, `exit_target` | saídas já vistas; frentes descartadas; tentativas; indo ao elevador |
@@ -564,6 +585,64 @@ Estado interno do `RoomBot` (útil ao depurar):
 | hospital | 109 s | 9/12 | 2 | 0 |
 
 Todas pegaram o elevador de saída, em 39 a 212 s de jogo, com um golpe levado no total (seed 13). Em 3 andares seguidos (`--andares 3`), as seeds 21 e "hospital" chegaram ao andar 4 em 221 s e 260 s de jogo, sem levar golpe (a "hospital" juntou 10 kits no caminho). Antes do filtro de kits, a seed 42 levava 50 s, porque o bot perdia tempo indo atrás de kits falsos.
+
+## Travamentos: causas e correções
+
+`tools/bot_stuck.py` roda um andar por seed e, **a cada 10 s de jogo**, compara o tile do personagem com o da amostra anterior. Igual = parado. Com 30 s parado, a seed conta como **travada**. A ferramenta usa 60 quadros/s e entrega cada análise 3 quadros depois da captura. O `bot_eval.py` a entrega no mesmo quadro, e por isso não tinha mostrado o problema.
+
+### O que acontecia
+
+Os 3 travamentos conhecidos (uma gravação do jogo e 2 de 10 seeds sorteadas) têm a mesma sequência:
+
+1. O personagem atravessa uma porta, e a visão marca **ele mesmo** como zumbi no tile da porta.
+2. O resultado chega alguns quadros depois, com ele já do outro lado. O bot vê um "zumbi" colado atrás, vira e aperta Espaço.
+3. Não há zumbi, então o Espaço cai na regra seguinte de `Game.action` e **fecha a porta**.
+4. Na hora de voltar, a porta fechada conta como "sem caminho". O bot descartava a pilha inteira, uma porta por quadro.
+5. Sem pilha e sem porta alcançável, o estado virava `andar_explorado`, que não tinha volta.
+
+| seed | porta fechada | ficou parado em | nós lidos |
+|---|---|---|---|
+| 945705 (gravação) | (22, 25) aos 12 s | (40, 13), dos 49 s até o bot ser desligado aos 65 s | 5 |
+| 753909 | (26, 18) aos 23 s | (31, 18), dos 35 s em diante | 5 |
+| 902823 | (71, 52) aos 209 s, depois de abrir e fechar 3 vezes em 3 quadros | (72, 52), dos 209 s em diante | 11 |
+
+A 945705 não travou de novo na ferramenta, com atrasos de 1 a 8 quadros: depende do instante exato de cada análise. A causa dela vem do log da gravação.
+
+### O que mudou
+
+| Passo | Correção |
+|---|---|
+| 1 e 2 | os tiles do próprio personagem na captura (`Game.cv_me`) saem dos zumbis |
+| 3 | junto de uma porta, só ataca zumbi visto em 2 análises; se o Espaço mexeu na porta, ignora o zumbi |
+| 4 | porta fechada no caminho é reaberta; a volta sem caminho fica na pilha |
+| 5 | até 3 novas rodadas antes de `andar_explorado` |
+
+Também apareceram elevadores falsos em cima ou ao lado de portas, em que o Espaço abria e fechava a porta: tile de porta não conta mais como elevador, e o bot vira para cima antes de tentar entrar.
+
+Na seed 416503 apareceu outro erro, que não travava mas escondia a saída: o bot abria uma porta, largava a travessia para ir a um elevador falso e, ao chegar lá, contava a porta como **atravessada**. Agora a travessia só vale se ele está no nó do outro lado da porta; senão é `interrompida` e a porta continua por resolver.
+
+### Antes e depois
+
+| seed | antes | depois |
+|---|---|---|
+| 902823 | **travou** aos 209 s | elevador, 151 s |
+| 76441 | elevador, 96 s | elevador, 83 s |
+| 34644 | elevador, 132 s | elevador, 98 s |
+| 308160 | elevador, 110 s | elevador, 118 s |
+| 19347 | elevador, 76 s | elevador, 66 s |
+| 497777 | elevador, 109 s | elevador, 108 s |
+| 561917 | elevador, 122 s | elevador, 128 s |
+| 753909 | **travou** aos 35 s | elevador, 129 s |
+| 416503 | elevador, 167 s | elevador, 155 s |
+| 925325 | elevador, 78 s | elevador, 76 s |
+
+Em 10 seeds sorteadas depois das correções (446293, 876914, 442275, 785206, 693845, 433882, 904060, 763062, 478314, 679175), todas pegaram o elevador, em 46 a 137 s, sem nenhuma parada. Nessas 20 rodadas nenhuma porta foi fechada por engano. Para testar a reabertura, cada porta foi fechada de propósito logo depois da travessia nas seeds 902823, 753909 e 416503: o bot reabriu 12 portas no total e terminou as três.
+
+### Ainda possível
+
+Dois pontos do combate não têm limite de tempo. Nenhum causou travamento nos testes, então ficaram como estão:
+- zumbi falso **colado**, longe de portas, marcado em todas as análises: o bot bateria nele sem parar;
+- zumbi a 2 tiles que não chega, com uma porta ou um elevador por perto: o bot espera.
 
 ## Limitações e próximos passos
 

@@ -2,6 +2,19 @@
 
 Registro do que foi implementado em cada etapa, da mais recente para a mais antiga. Ao adicionar algo novo, inclua uma entrada aqui e atualize os outros documentos afetados.
 
+## 2026-12-15 — Travamentos do bot: detecção, causa e correção — branch `cv-implementation`
+- Novo `tools/bot_stuck.py`: roda seeds sorteadas ou escolhidas, compara a posição a cada 10 s de jogo e, se o personagem ficou parado, salva a seed, o estado do bot e a tela. As seeds ficam em `tools/bot_seeds_travadas.json`.
+- De 10 seeds sorteadas, 2 travaram (753909 e 902823), pela mesma causa de uma gravação do jogo (945705). A visão marcava o próprio personagem como zumbi ao cruzar uma porta, e o Espaço do "ataque" **fechava a porta**. Na volta, o bot achava que não havia caminho, descartava a pilha e parava em `andar_explorado`.
+- Correções:
+  - os tiles do personagem na captura (`Game.cv_me`) não contam como zumbi;
+  - junto de uma porta, o bot só ataca zumbi visto em 2 análises seguidas, e ignora o que fez o Espaço mexer na porta;
+  - porta fechada no caminho é reaberta, e a volta sem caminho fica na pilha;
+  - `andar_explorado` só depois de 3 novas rodadas;
+  - porta cuja travessia foi largada no meio não conta mais como atravessada (escondia a saída na seed 416503);
+  - elevador marcado em cima de uma porta é ignorado, e o bot vira para cima antes de tentar entrar.
+- Depois: as mesmas 10 seeds e outras 10 sorteadas pegaram o elevador, sem nenhuma parada. Detalhes em [bot.md](bot.md#travamentos-causas-e-correções).
+- Constantes novas `BOT_BACK_TRIES` e `BOT_RETRY_ROUNDS`. 12 testes novos em `tests/test_bot.py`.
+
 ## 2026-12-14 — Bot explora o andar (DFS pelas portas), pega kits e entra no elevador — branch `cv-implementation`
 - O bot (`bot.py`) não para mais na primeira sala. O andar vira um **grafo**:
   - os nós são as regiões separadas por portas (sala, corredor, ou os dois), e cada uma é lida inteira;

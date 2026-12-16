@@ -115,6 +115,7 @@ class Game:
         self.cv_pool = ThreadPoolExecutor(max_workers=1)   # análise fora do quadro (numpy/OpenCV soltam o GIL)
         self.cv_job = None
         self.cv_seen = set()               # tiles visíveis (e inteiros na imagem) na última análise
+        self.cv_me = frozenset()           # tiles do personagem quando o quadro dela foi capturado
         self.cv_count = 0                  # análises prontas (o bot conta o que já leu)
         self.cv_sync = False               # testes: analisa na hora, sem a thread
         self.recorder = ScreenRecorder()   # F9: vídeo MP4 + log .jsonl em gravacoes/
@@ -152,7 +153,7 @@ class Game:
             self.video.close()
         self.map_open = False
         self.cv_found, self.cv_marks, self.cv_job = self._cv_empty(), {}, None   # marcas do andar anterior
-        self.cv_seen = set()
+        self.cv_seen, self.cv_me = set(), frozenset()
         self.dungeon = generate(seed, S.MAP_W, S.MAP_H)
         self.map_surf = build_map_surface(self.dungeon, self.tiles, self.props)
         self.current_room = None           # sala onde o personagem está (mostra o nome ao entrar)
@@ -414,18 +415,20 @@ class Game:
             return
         job = self.cv_job
         if job is not None and job.done():    # análise pronta (roda numa thread, sem travar o quadro)
-            self.cv_found, self.cv_ms, self.cv_seen = job.result()
+            self.cv_found, self.cv_ms, self.cv_seen, self.cv_me = job.result()
             self.cv_count += 1
             self.cv_job = None
         self.cv_timer -= dt
         if self.cv_timer <= 0 and self.cv_job is None:
             self.cv_timer = S.CV_INTERVAL
             seen = self.seen_in_view(cam, view.get_size())
+            p = self.player                   # andando, ele está desenhado entre dois tiles
+            me = frozenset({p.tile, p.target, p.pixel_tile()} - {None})
             if self.cv_sync:                  # testes: na hora
-                self.cv_found, self.cv_ms, self.cv_seen = self._detect(surface_rgb(view), cam, seen)
+                self.cv_found, self.cv_ms, self.cv_seen, self.cv_me = self._detect(surface_rgb(view), cam, seen, me)
                 self.cv_count += 1
             else:
-                self.cv_job = self.cv_pool.submit(self._detect, surface_rgb(view), cam, seen)
+                self.cv_job = self.cv_pool.submit(self._detect, surface_rgb(view), cam, seen, me)
         step = dt / S.CV_FADE
         found = {(c, tile) for c, tiles in self.cv_found.items() for tile in tiles}
         for key in found:
@@ -440,10 +443,10 @@ class Game:
     def _cv_empty():
         return {c: set() for c in CV_CLASSES}
 
-    def _detect(self, rgb, cam, seen=frozenset()):
+    def _detect(self, rgb, cam, seen=frozenset(), me=frozenset()):
         t0 = time.perf_counter()
         found = self.cv.detect(rgb, cam)
-        return found, (time.perf_counter() - t0) * 1000, seen
+        return found, (time.perf_counter() - t0) * 1000, seen, me
 
     def seen_in_view(self, cam, size):
         """Tiles que o personagem vê agora e que aparecem inteiros na imagem

@@ -132,7 +132,7 @@ def fake_game(dungeon, tile, zombies=(), facing="down", seen=None, explored=None
     p = SimpleNamespace(tile=tile, target=None, facing=facing, busy=False, dead=False, hp=10,
                         medkits=0, heal_queued=False)
     every = {(x, y) for y in range(dungeon.height) for x in range(dungeon.width)}
-    return SimpleNamespace(dungeon=dungeon, phase="play", player=p, cv_count=1,
+    return SimpleNamespace(dungeon=dungeon, phase="play", player=p, cv_count=1, cv_me=frozenset(),
                            cv_seen=frozenset(every if seen is None else seen),
                            cv_found={"zumbi": set(zombies), "porta": set(), "elevador": set(), "kit": set()},
                            vision=SimpleNamespace(explored=every if explored is None else explored),
@@ -302,9 +302,150 @@ class DfsTests(unittest.TestCase):
         bot = B.RoomBot()
         bot.dungeon = d
         bot.read_tiles = set(LEFT | RIGHT)
-        for _ in range(3):
+        for _ in range(4 * (S.BOT_RETRY_ROUNDS + 1)):
             tick(bot, g)
+        self.assertEqual(bot.rounds, S.BOT_RETRY_ROUNDS)  # tentou de novo antes de desistir
         self.assertEqual(bot.state, B.ANDAR_EXPLORADO)
+
+
+def door_entry():
+    return {"A": (4, 2), "dir": (1, 0), "key": (5, 2), "presses": 0, "started": True, "parent": frozenset(LEFT)}
+
+
+class StuckTests(unittest.TestCase):
+    """Causas dos travamentos achados com tools/bot_stuck.py (docs/bot.md)."""
+
+    def crossed(self, **kw):
+        """O personagem acabou de passar da sala da esquerda para a da direita."""
+        d = room()
+        d.door_at[(5, 2)].open = True
+        g = fake_game(d, (6, 2), facing="left", **kw)
+        g.cv_found["porta"] = {(5, 2), (5, 3)}
+        bot = B.RoomBot()
+        bot.dungeon = d
+        bot.start, bot.read_tiles = (1, 1), set(LEFT)
+        bot.tried.add((5, 2))
+        bot.stack.append(door_entry())
+        return d, g, bot
+
+    def test_own_detection_is_not_a_zombie(self):
+        _, g, bot = self.crossed(zombies={(5, 2)})
+        g.cv_me = frozenset({(5, 2)})                     # ele estava na porta quando o quadro foi capturado
+        for _ in range(3):
+            self.assertFalse(tick(bot, g).space)
+            self.assertNotEqual(bot.state, B.COMBATE)
+
+    def test_attack_next_to_a_door_needs_two_analyses(self):
+        _, g, bot = self.crossed(zombies={(5, 2)})
+        self.assertFalse(tick(bot, g).space)              # visto uma vez: espera
+        self.assertFalse(bot.update(g, 1 / 30).space)     # mesma análise: ainda espera
+        self.assertTrue(tick(bot, g).space)               # confirmado
+
+    def test_toggling_the_door_instead_of_hitting_ignores_the_zombie(self):
+        d, g, bot = self.crossed(zombies={(5, 2)})
+        tick(bot, g)
+        self.assertTrue(tick(bot, g).space)
+        d.door_at[(5, 2)].open = False                    # o Espaço fechou a porta: não havia zumbi
+        tick(bot, g)
+        self.assertIn((5, 2), bot.ignore)
+        self.assertNotEqual(bot.state, B.COMBATE)
+
+    def test_reopens_a_closed_door_on_the_way_back(self):
+        d, g, bot = self.crossed()
+        door = d.door_at[(5, 2)]
+        door.open = False
+        g.player.facing = "down"
+        out = tick(bot, g)
+        self.assertEqual(bot.state, B.VOLTANDO)
+        self.assertEqual(bot.back["key"], (5, 2))         # a volta não é descartada
+        self.assertTrue(out.keys[pygame.K_a])             # vira para a porta
+        g.player.facing = "left"
+        self.assertTrue(tick(bot, g).space)               # abre
+        door.open = True
+        out = tick(bot, g)
+        self.assertFalse(out.space)
+        self.assertTrue(out.keys[pygame.K_a])             # e passa
+
+    def test_path_through_closed_doors_is_straight(self):
+        self.assertIsNone(B.find_path(ROOM, ALL, (4, 1), lambda t: t == (7, 2)))
+        path = B.find_path(ROOM, ALL, (4, 1), lambda t: t == (7, 2), doors=True)
+        self.assertEqual(path, [(4, 2), (5, 2), (6, 2), (7, 2)])
+
+    def test_blocked_way_back_stays_on_the_stack(self):
+        _, g, bot = self.crossed()
+        bot.read_tiles |= RIGHT
+        bot.stuck = {(5, 2): 2.0, (5, 3): 2.0}            # caminho evitado por um tempo
+        tick(bot, g)
+        self.assertEqual([c["key"] for c in bot.stack], [(5, 2)])
+        tick(bot, g)
+        self.assertEqual(bot.state, B.VOLTANDO)           # espera, não dá o andar por explorado
+        bot.time += S.BOT_STUCK_FORGET
+        out = tick(bot, g)
+        self.assertTrue(out.keys[pygame.K_a])             # tenta de novo e vai
+
+    def test_retry_round_releases_doors_given_up(self):
+        d = room()
+        g = fake_game(d, (4, 2), facing="right")
+        g.cv_found["porta"] = {(5, 2), (5, 3)}
+        bot = B.RoomBot()
+        bot.dungeon = d
+        bot.tried.add((5, 2))                             # dada como resolvida, mas o outro lado nunca foi lido
+        for _ in range(4):
+            out = tick(bot, g)
+            if out.space:
+                break
+        self.assertEqual(bot.rounds, 1)
+        self.assertTrue(out.space)                        # abre a porta
+
+    def test_interrupted_crossing_is_not_a_crossing(self):
+        d = make([
+            "############",
+            "#..#....D..#",
+            "#.......D..#",
+            "#..#....D..#",
+            "############",
+        ])
+        d.door_at[(8, 1)].open = True
+        g = fake_game(d, (2, 1))
+        bot = B.RoomBot()
+        bot.dungeon, bot.start = d, (5, 1)
+        bot.read_tiles = {(x, y) for x in range(1, 8) for y in range(1, 4)}
+        # travessia começada em (7, 1); um elevador falso o levou para um nó que não é o de lá
+        bot.crossing = {"A": (7, 1), "dir": (1, 0), "key": (8, 1), "presses": 1, "started": True,
+                        "parent": frozenset({(7, 1), (7, 2), (7, 3)})}
+        events = []
+        bot.log = events.append
+        tick(bot, g)
+        self.assertEqual(bot.stack, [])
+        self.assertNotIn((8, 1), bot.tried)
+        self.assertIn("interrompida", [e.get("resultado") for e in events])
+
+    def test_elevator_on_a_door_tile_is_ignored(self):
+        g = fake_game(room(), (1, 1))
+        g.cv_found["elevador"] = {(5, 2)}
+        bot = B.RoomBot()
+        tick(bot, g)
+        self.assertEqual(bot.found["elevador"], set())
+        self.assertEqual(bot.exit_seen, set())
+
+
+class PositionWatchTests(unittest.TestCase):
+    """A regra dos 10 s de tools/bot_stuck.py."""
+
+    def samples(self, tile_at, seconds=25):
+        from tools.bot_stuck import PositionWatch
+        w = PositionWatch()
+        out = [w.feed(i / 10, tile_at(i / 10)) for i in range(seconds * 10 + 1)]
+        return [k for k in out if k], w.count
+
+    def test_standing_still(self):
+        self.assertEqual(self.samples(lambda t: (3, 3)), (["parado", "parado"], 2))
+
+    def test_walking_in_circles(self):
+        self.assertEqual(self.samples(lambda t: (3 + int(t) % 5, 3)), (["em_circulo", "em_circulo"], 2))
+
+    def test_walking_away(self):
+        self.assertEqual(self.samples(lambda t: (int(t), 3)), ([], 0))
 
 
 class ItemTests(unittest.TestCase):
@@ -344,6 +485,10 @@ class ItemTests(unittest.TestCase):
         self.assertEqual(bot.state, B.ELEVADOR)
         self.assertTrue(any(out.keys.values()))
         g.player.tile = (3, 1)
+        out = tick(bot, g)
+        self.assertTrue(out.keys[pygame.K_w])             # de frente para ele (não para uma porta ao lado)
+        self.assertFalse(out.space)
+        g.player.facing = "up"
         out = tick(bot, g)
         self.assertTrue(out.space)                        # entra
         self.assertEqual(bot.exit_try, (3, 1))

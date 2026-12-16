@@ -390,16 +390,17 @@ O bot nunca lê a horda nem a lista de kits do chão.
    - escolhe a direção do golpe que mais machuca o zumbi (`attack_direction`, pelo `combat.damage_map`);
    - vira para ela, se preciso, e aperta Espaço.
 
-   Com o zumbi a 2 tiles e uma porta à frente ou embaixo, ou o elevador logo acima, o bot não aperta Espaço, porque abriria a porta ou entraria no elevador. Zumbi a 2 tiles que não chega depois de `BOT_MAX_FAR_ATTACKS` golpes é ignorado por `BOT_IGNORE_TIME`.
+   Com o zumbi a 2 tiles e uma porta à frente ou embaixo, ou o elevador logo acima, o bot não aperta Espaço, porque abriria a porta ou entraria no elevador. Com ele colado e uma porta à frente ou embaixo, espera uma segunda análise confirmar. Os tiles do próprio personagem na captura (`Game.cv_me`) nunca contam como zumbi. Zumbi a 2 tiles que não chega depois de `BOT_MAX_FAR_ATTACKS` golpes é ignorado por `BOT_IGNORE_TIME`.
 2. **Curar.** Vida ≤ `BOT_HEAL_HP` (4), com kit guardado e sem zumbi visto a até 5: H.
-3. **Elevador de saída.** A visão marca os dois elevadores. O que fica acima de onde o personagem nasceu é o de chegada; outro, com caminho, é a saída. O bot vai até a frente dele e aperta Espaço.
+3. **Elevador de saída.** A visão marca os dois elevadores. O que fica acima de onde o personagem nasceu é o de chegada; outro, com caminho, é a saída. O bot vai até a frente dele, vira para cima e aperta Espaço.
 4. **Ler o nó.** Os alvos são os tiles do nó ainda não lidos e a fronteira. Um BFS em 8 direções, sem cortar quina e desviando dos zumbis vistos, acha o caminho até o tile mais próximo que fica a até `BOT_GOAL_REACH` (2) de um alvo **e o enxerga** (`view_goal`). O caminho é refeito a cada tile e a cada análise. Sem alvos, aparece "Sala lida — P portas · E elevador · K kits · Z zumbis à vista".
 5. **Kits.** Vai até cada kit confirmado (visto em ≥ `BOT_KIT_CONFIRM` análises) do nó lido e aperta Espaço em cima; confere pelo contador de kits.
-6. **DFS pelas portas.** Escolhe a porta não resolvida mais perto colada no nó, vai até o tile em frente a ela, abre (Espaço só com ela fechada) e passa reto: a porta vai para a **pilha**. Porta cujo outro lado já foi lido não é atravessada. Sem porta nova, desempilha e **volta** por ela. Pilha vazia e sem porta pendente: usa as portas da tela que a visão não marcou (reserva) e, se nem assim, "Andar explorado".
+6. **DFS pelas portas.** Escolhe a porta não resolvida mais perto colada no nó, vai até o tile em frente a ela, abre (Espaço só com ela fechada) e passa reto: a porta vai para a **pilha**. Porta cujo outro lado já foi lido não é atravessada. Sem porta nova, desempilha e **volta** por ela. Pilha vazia e sem porta pendente: usa as portas da tela que a visão não marcou (reserva), depois até `BOT_RETRY_ROUNDS` novas rodadas esquecendo o que foi dado como perdido e, se nem assim, "Andar explorado".
 
 **Destravar.**
 - Sem sair do tile por `BOT_STUCK_TIME` (1,5 s), por exemplo por causa de um zumbi que a visão não viu, o próximo tile do caminho fica proibido por `BOT_STUCK_FORGET`.
 - Parado num objetivo sem conseguir ler o alvo, o bot desiste dos alvos ali perto; alvo sem caminho fica **inalcançável**.
+- Porta que se fechou no caminho (volta, travessia ou elevador) é reaberta. Volta sem caminho fica na pilha e é tentada de novo até `BOT_BACK_TRIES` vezes.
 - Porta sem caminho, que não abre ou em que travou fica de lado por `BOT_DOOR_COOLDOWN`. Kit que não vem e frente de elevador que não funciona são largados depois de poucas tentativas.
 
 Tudo isso vai para o log da gravação.
@@ -412,7 +413,7 @@ Tudo isso vai para o log da gravação.
 
 O bot zera o estado num andar novo, e espera durante a chegada e a saída do elevador e no game over.
 
-Em 18 seeds medidas com `tools/bot_eval.py` (0 a 5, 7, 9 a 17, 42 e "hospital"), o bot achou e pegou o elevador de saída em **todas**, em 39 a 212 s de jogo, visitando de 4 a 12 salas, pegando até 4 kits e levando um golpe no total. Em 3 andares seguidos, as seeds 21 e "hospital" chegaram ao andar 4 sem levar golpe.
+Em 18 seeds medidas com `tools/bot_eval.py` (0 a 5, 7, 9 a 17, 42 e "hospital"), o bot achou e pegou o elevador de saída em **todas**, em 39 a 212 s de jogo, visitando de 4 a 12 salas, pegando até 4 kits e levando um golpe no total. Em 3 andares seguidos, as seeds 21 e "hospital" chegaram ao andar 4 sem levar golpe. Os travamentos achados com `tools/bot_stuck.py`, com causa e correção, estão em [bot.md](bot.md#travamentos-causas-e-correções).
 
 ## Gravação da tela — F9 (`recorder.py`, `main.py`)
 

@@ -189,6 +189,8 @@ A geometria da janela e dos atributos (`PAD_X`, `PAD_UP`, `CELL`, `BINS`, `HUE_B
 | `BOT_EXIT_TRIES` | 2 | Espaços numa frente de elevador sem entrar: a frente é descartada |
 | `BOT_DOOR_TRIES` | 3 | Espaços numa porta que não abre: a porta fica de lado |
 | `BOT_DOOR_COOLDOWN` | 8.0 | Segundos que uma porta sem caminho, que não abriu ou travada fica de lado |
+| `BOT_BACK_TRIES` | 3 | Voltas sem caminho até largar a porta do topo da pilha (uma tentativa a cada `BOT_STUCK_FORGET`) |
+| `BOT_RETRY_ROUNDS` | 3 | Andar explorado sem achar a saída: quantas vezes esquece o que deu como perdido e tenta de novo |
 | `BOT_PATH_COLOR` | (80, 220, 230) | Caminho e objetivo do bot na tela (ciano); também o X das portas resolvidas e o contorno da porta da travessia |
 | `BOT_TODO_COLOR` | (255, 255, 255) | Contorno dos tiles da sala ainda não lidos |
 

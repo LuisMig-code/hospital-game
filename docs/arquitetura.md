@@ -81,7 +81,7 @@ O mundo é desenhado numa superfície do tamanho da área visível (`view_size()
 4. sobreposição: a metade de cima de uma porta da parede de cima, semitransparente, se o personagem está atrás dela (`draw_door_overlap`);
 5. luz em volta do personagem (`Light.draw`) e névoa suave (`FogLayer.render`) — as duas só com a névoa ligada (V);
 6. números de dano flutuando (por cima da névoa, para ler bem);
-7. visão computacional ligada (C): os pixels do quadro (1 a 6, ainda **sem** marcas) vão para a análise numa thread (`update_cv`, junto com os tiles vistos e inteiros na imagem, que viram `cv_seen`), e os tiles marcados ganham a cor da classe (`draw_cv`). As marcas nunca entram na análise;
+7. visão computacional ligada (C): os pixels do quadro (1 a 6, ainda **sem** marcas) vão para a análise numa thread (`update_cv`, junto com os tiles vistos e inteiros na imagem, que viram `cv_seen`, e os tiles do personagem na captura, `cv_me`), e os tiles marcados ganham a cor da classe (`draw_cv`). As marcas nunca entram na análise;
 8. bot ligado (B): tiles da sala ainda não lidos, portas resolvidas, porta da travessia, caminho e objetivo (`draw_bot`), também depois da análise.
 
 O mundo escalado vai para `world_screen` (subsurface da tela abaixo da tarja). O HUD (vida, estamina, kits, mensagens temporárias, andar, abatidos, seed, tile, zoom) é desenhado direto na tela, numa **tarja preta no topo** que não cobre o mapa, com sombra no texto; os controles ficam num painel semitransparente no rodapé. Não muda de tamanho com o zoom.
